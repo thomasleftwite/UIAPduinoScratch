@@ -535,6 +535,11 @@ export class UIAPduinoScratchExtension {
                     text: 'ワークスペースを UIAPduino へ書込 (WebUSB)',
                 },
                 {
+                    opcode: 'whenBoot',
+                    blockType: Scratch.BlockType.HAT,
+                    text: 'UIAPduino が起動・リセットされたとき',
+                },
+                {
                     opcode: 'whenPinRising',
                     blockType: Scratch.BlockType.HAT,
                     text: 'ピン [PIN] が HIGH になったとき',
@@ -799,6 +804,7 @@ export class UIAPduinoScratchExtension {
     }
 
     // Fallback runtime stubs when previewed inside browser Scratch stage
+    whenBoot() { return false; }
     whenPinRising() { return false; }
     whenPinFalling() { return false; }
     whenTimerMs() { return false; }
