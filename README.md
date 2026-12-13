@@ -27,9 +27,10 @@ npm run dev
 ```
 
 ### 2. CH32V003 VM ファームウェアのビルド・書込
-`ch32v003fun` と `riscv64-unknown-elf-gcc` が導入された環境で実行します。
+`riscv64-unknown-elf-gcc` が導入された環境で `ch32fun`（旧 `ch32v003fun`）を取得して実行します。
 ```bash
 cd firmware
+git clone https://github.com/cnlohr/ch32fun.git
 make flash
 ```
 
