@@ -1,18 +1,24 @@
+import {PREBUILT_VM_BIN_BASE64, PREBUILT_VM_META} from '../firmware/prebuilt-vm';
+
 export function generateXcratchExtensionMjs(): string {
   return `/**
  * UIAPduinoScratch - Xcratch / Scratch 3.0 Extensible Extension (.mjs)
  * Generic Blockly AST (blocks._blocks) -> UAPS-ISA v1.0 Bytecode Transpiler
- * + Dual Transport Flasher (WebSerial UAPS-PROTO v1.0 / WebUSB RV003USB)
+ * + Prebuilt CH32V003 VM Firmware (0x08000800, ${PREBUILT_VM_META.sizeBytes}B)
+ * + Dual Transport Flasher (WebSerial UAPS-PROTO v1.0 / WebHID RV003USB)
  */
 
 const MAGIC = [0x55, 0x41, 0x50, 0x53]; // "UAPS"
 const ISA_VERSION = 0x01;
 const HEADER_SIZE = 32;
 const PAGE_SIZE = 64;
+const VM_FLASH_BASE = 0x08000800;
 const USER_FLASH_BASE = 0x08003000;
 const USER_FLASH_BYTES = 4096;
 const MAX_TASKS = 4;
 const MAX_GLOBALS = 32;
+const PREBUILT_VM_BIN_BASE64 = '${PREBUILT_VM_BIN_BASE64}';
+const PREBUILT_VM_SIZE = ${PREBUILT_VM_META.sizeBytes};
 
 const EXTENSION_ID = 'uiapduino';
 const ICON_DATA_URI =
@@ -45,6 +51,198 @@ function crc16Ccitt(data, start = 0, end = data.length) {
         }
     }
     return crc;
+}
+
+function decodePrebuiltVmBinary() {
+    const raw = atob(PREBUILT_VM_BIN_BASE64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+}
+
+function buildIntelHex(bin, baseAddr = VM_FLASH_BASE) {
+    const lines = [];
+    let currentHigh = -1;
+    for (let offset = 0; offset < bin.length; offset += 16) {
+        const addr = baseAddr + offset;
+        const high = (addr >>> 16) & 0xffff;
+        if (high !== currentHigh) {
+            currentHigh = high;
+            const hi = (high >> 8) & 0xff;
+            const lo = high & 0xff;
+            const csum = (0 - (6 + hi + lo)) & 0xff;
+            lines.push(':02000004' + high.toString(16).toUpperCase().padStart(4, '0') + csum.toString(16).toUpperCase().padStart(2, '0'));
+        }
+        const chunkLen = Math.min(16, bin.length - offset);
+        const loAddr = addr & 0xffff;
+        let sum = chunkLen + ((loAddr >> 8) & 0xff) + (loAddr & 0xff);
+        let hex = '';
+        for (let i = 0; i < chunkLen; i++) {
+            const b = bin[offset + i];
+            sum += b;
+            hex += b.toString(16).toUpperCase().padStart(2, '0');
+        }
+        const csum = (0 - sum) & 0xff;
+        lines.push(':' + chunkLen.toString(16).toUpperCase().padStart(2, '0') + loAddr.toString(16).toUpperCase().padStart(4, '0') + '00' + hex + csum.toString(16).toUpperCase().padStart(2, '0'));
+    }
+    lines.push(':00000001FF');
+    return lines.join('\\n') + '\\n';
+}
+
+function triggerDownload(filename, data, mime) {
+    if (typeof document === 'undefined') return;
+    const blob = new Blob([data], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+function showUiToast(message, isError = false) {
+    if (typeof document === 'undefined' || !document.body) return;
+    let el = document.getElementById('uiapduino-flash-toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'uiapduino-flash-toast';
+        el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:360px;padding:10px 14px;border-radius:8px;font:600 12px/1.4 ui-sans-serif,system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.2);transition:opacity 0.2s;';
+        document.body.appendChild(el);
+    }
+    el.style.background = isError ? '#b91c1c' : '#0f766e';
+    el.style.opacity = '1';
+    el.textContent = message;
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => { el.style.opacity = '0'; }, 5000);
+}
+
+const B003_HALT_WAIT_BLOB = [0x81, 0x46, 0x94, 0xc1, 0xfd, 0x56, 0x14, 0xc1, 0x82, 0x80];
+const B003_WORD_WRITE_BLOB = [
+    0x23, 0xa0, 0x05, 0x00, 0x13, 0x07, 0x45, 0x03, 0x0c, 0x43, 0x50, 0x43,
+    0x2e, 0x96, 0x21, 0x07, 0x14, 0x43, 0x94, 0xc1, 0x91, 0x05, 0x11, 0x07,
+    0xe3, 0xcc, 0xc5, 0xfe, 0x93, 0x06, 0xf0, 0xff, 0x14, 0xc1, 0x82, 0x80,
+];
+const B003_ERASE_BLOCK_BLOB = [
+    0x13, 0x07, 0x85, 0x03, 0x0c, 0x43, 0x5c, 0x43, 0x83, 0x12, 0x87, 0x00,
+    0x03, 0x16, 0xa7, 0x00, 0x2e, 0x96, 0xb7, 0x06, 0x02, 0x00, 0xd4, 0xc3,
+    0x93, 0x86, 0x06, 0x04, 0x8c, 0xc7, 0xd4, 0xc3, 0x98, 0x43, 0x05, 0x8b,
+    0x75, 0xff, 0x96, 0x95, 0xe3, 0xca, 0xc5, 0xfe, 0xfd, 0x56, 0x14, 0xc1,
+    0x01, 0x00, 0x82, 0x80,
+];
+const B003_WRITE64_FLASH_BLOB = [
+    0x13, 0x07, 0x45, 0x03, 0x0c, 0x43, 0x13, 0x86, 0x05, 0x04, 0x5c, 0x43,
+    0x8c, 0xc7, 0x14, 0x47, 0x94, 0xc1, 0xb7, 0x06, 0x05, 0x00, 0xd4, 0xc3,
+    0x94, 0x41, 0x91, 0x05, 0x11, 0x07, 0xe3, 0xc8, 0xc5, 0xfe, 0xc1, 0x66,
+    0x93, 0x86, 0x06, 0x04, 0xd4, 0xc3, 0xfd, 0x56, 0x14, 0xc1, 0x82, 0x80,
+];
+const B003_RUN_APP_BLOB = [
+    0xb7, 0xf5, 0xff, 0x1f, 0x93, 0x87, 0xc5, 0x77, 0x03, 0xa7, 0x07, 0x00,
+    0x13, 0x57, 0x07, 0x01, 0x83, 0x96, 0x07, 0x00, 0x93, 0xc7, 0xc6, 0x77,
+    0x63, 0x16, 0xf7, 0x00, 0x33, 0x87, 0xb6, 0x00, 0x67, 0x00, 0x07, 0x00,
+    0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0x87, 0x02, 0x37, 0x07, 0x67, 0x45,
+    0x13, 0x07, 0x37, 0x12, 0x23, 0xa0, 0xe7, 0x00, 0xb7, 0x27, 0x02, 0x40,
+    0x93, 0x87, 0x87, 0x02, 0x37, 0x97, 0xef, 0xcd, 0x13, 0x07, 0xb7, 0x9a,
+    0x23, 0xa0, 0xe7, 0x00, 0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0xc7, 0x00,
+    0x23, 0xa0, 0x07, 0x00, 0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0x07, 0x01,
+    0x13, 0x07, 0x00, 0x08, 0x23, 0xa0, 0xe7, 0x00, 0xb7, 0xf7, 0x00, 0xe0,
+    0x93, 0x87, 0x07, 0xd1, 0x37, 0x07, 0x00, 0x80, 0x23, 0xa0, 0xe7, 0x00,
+];
+
+function putU32Le(buf, off, val) {
+    buf[off] = val & 0xff;
+    buf[off + 1] = (val >>> 8) & 0xff;
+    buf[off + 2] = (val >>> 16) & 0xff;
+    buf[off + 3] = (val >>> 24) & 0xff;
+}
+
+async function b003Commit128(device, frame128, pollReportId) {
+    putU32Le(frame128, 124, 0x1234abcd);
+    await device.sendFeatureReport(0xaa, frame128.subarray(1, 128));
+    if (pollReportId === null) return;
+    for (let i = 0; i < 40; i++) {
+        try {
+            const dv = await device.receiveFeatureReport(pollReportId);
+            if (dv.byteLength > 0 && (dv.getUint8(0) === 0xff || (dv.byteLength >= 2 && dv.getUint8(0) === pollReportId && dv.getUint8(1) === 0xff))) {
+                return;
+            }
+        } catch (_e) {}
+        await new Promise((r) => setTimeout(r, 3));
+    }
+    throw new Error('RV003USB bootloader timeout');
+}
+
+async function flashViaRv003WebHid(targetAddr, rawBytes, onStatus) {
+    if (!('hid' in navigator)) {
+        throw new Error('WebHID unsupported in this browser (use Chrome / Edge)');
+    }
+    const pages = Math.max(1, Math.ceil(rawBytes.length / PAGE_SIZE));
+    const padded = new Uint8Array(pages * PAGE_SIZE);
+    padded.fill(0xff);
+    padded.set(rawBytes);
+
+    const devices = await navigator.hid.requestDevice({
+        filters: [{ vendorId: 0x1209, productId: 0xb803 }, { vendorId: 0x1209 }],
+    });
+    if (!devices || devices.length === 0) throw new Error('No RV003USB device selected');
+    const dev = devices[0];
+    if (!dev.opened) await dev.open();
+    try {
+        let pollId = 0xa8;
+        try { await dev.receiveFeatureReport(0xa8); } catch (_e) { pollId = 0xaa; }
+
+        const haltF = new Uint8Array(128);
+        haltF.set(B003_HALT_WAIT_BLOB, 4);
+        await b003Commit128(dev, haltF, pollId);
+
+        const writeWord = async (addr, val) => {
+            const f = new Uint8Array(128);
+            f.set(B003_WORD_WRITE_BLOB, 4);
+            putU32Le(f, 52, addr);
+            putU32Le(f, 56, 4);
+            putU32Le(f, 60, val);
+            await b003Commit128(dev, f, pollId);
+        };
+        await writeWord(0x40022004, 0x45670123);
+        await writeWord(0x40022004, 0xcdef89ab);
+        await writeWord(0x40022008, 0x45670123);
+        await writeWord(0x40022008, 0xcdef89ab);
+        await writeWord(0x40022024, 0x45670123);
+        await writeWord(0x40022024, 0xcdef89ab);
+
+        for (let p = 0; p < pages; p++) {
+            const addr = targetAddr + p * PAGE_SIZE;
+            const eraseF = new Uint8Array(128);
+            eraseF.set(B003_ERASE_BLOCK_BLOB, 4);
+            putU32Le(eraseF, 56, addr);
+            putU32Le(eraseF, 60, 0x4002200c);
+            putU32Le(eraseF, 64, 64 | (64 << 16));
+            await b003Commit128(dev, eraseF, pollId);
+
+            await writeWord(0x40022010, 0x00010000);
+            await writeWord(0x40022010, 0x00090000);
+
+            const writeF = new Uint8Array(128);
+            writeF.set(B003_WRITE64_FLASH_BLOB, 4);
+            putU32Le(writeF, 52, addr);
+            putU32Le(writeF, 56, 0x4002200c);
+            writeF.set(padded.subarray(p * PAGE_SIZE, (p + 1) * PAGE_SIZE), 60);
+            await b003Commit128(dev, writeF, pollId);
+
+            if (p === 0 || p === pages - 1 || p % 12 === 0) {
+                const pct = Math.round(((p + 1) / pages) * 100);
+                onStatus(\`書込中 \${pct}% (\${p + 1}/\${pages}頁 -> 0x\${addr.toString(16)})\`);
+            }
+        }
+
+        const bootF = new Uint8Array(128);
+        bootF.set(B003_RUN_APP_BLOB, 4);
+        await b003Commit128(dev, bootF, null);
+        return { pages, bytes: rawBytes.length };
+    } finally {
+        await dev.close().catch(() => {});
+    }
 }
 
 /**
@@ -526,6 +724,18 @@ export class UIAPduinoScratchExtension {
             color2: '#115E59',
             blocks: [
                 {
+                    opcode: 'flashFirmware',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'UIAPduino に VM ファームウェアを書き込む [METHOD]',
+                    arguments: {
+                        METHOD: {
+                            type: Scratch.ArgumentType.STRING,
+                            menu: 'firmwareMethod',
+                            defaultValue: 'webhid',
+                        },
+                    },
+                },
+                {
                     opcode: 'flashWorkspaceSerial',
                     blockType: Scratch.BlockType.COMMAND,
                     text: 'ワークスペースを UIAPduino へ書込 (WebSerial)',
@@ -533,7 +743,12 @@ export class UIAPduinoScratchExtension {
                 {
                     opcode: 'flashWorkspaceUsb',
                     blockType: Scratch.BlockType.COMMAND,
-                    text: 'ワークスペースを UIAPduino へ書込 (WebUSB)',
+                    text: 'ワークスペースを UIAPduino へ書込 (WebHID / USB)',
+                },
+                {
+                    opcode: 'flashStatus',
+                    blockType: Scratch.BlockType.REPORTER,
+                    text: 'UIAPduino 書込ステータス',
                 },
                 {
                     opcode: 'whenBoot',
@@ -713,7 +928,50 @@ export class UIAPduinoScratchExtension {
                     },
                 },
             ],
+            menus: {
+                firmwareMethod: {
+                    acceptReporters: false,
+                    items: [
+                        { text: 'USB直結 (WebHID / 0x08000800)', value: 'webhid' },
+                        { text: '.bin 保存 (minichlink用)', value: 'bin' },
+                        { text: '.hex 保存', value: 'hex' },
+                    ],
+                },
+            },
         };
+    }
+
+    _setStatus(msg, isError = false) {
+        this.lastStatus = msg;
+        showUiToast(msg, isError);
+    }
+
+    flashStatus() {
+        return this.lastStatus;
+    }
+
+    async flashFirmware(args) {
+        const method = String(args?.METHOD || 'webhid');
+        const vmBin = decodePrebuiltVmBinary();
+        if (method === 'bin') {
+            triggerDownload('uaps_vm.bin', vmBin, 'application/octet-stream');
+            this._setStatus(\`uaps_vm.bin (\${vmBin.length}B) を保存しました\`);
+            return;
+        }
+        if (method === 'hex') {
+            const hex = buildIntelHex(vmBin, VM_FLASH_BASE);
+            triggerDownload('uaps_vm.hex', hex, 'text/plain;charset=utf-8');
+            this._setStatus(\`uaps_vm.hex (\${vmBin.length}B) を保存しました\`);
+            return;
+        }
+        try {
+            this._setStatus(\`VM ファームウェア (\${PREBUILT_VM_SIZE}B) 書込開始...\`);
+            const res = await flashViaRv003WebHid(VM_FLASH_BASE, vmBin, (s) => this._setStatus(s));
+            this._setStatus(\`VM書込完了: \${res.bytes}B (\${res.pages}頁 -> 0x08000800)\`);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            this._setStatus(\`VM書込エラー: \${msg}\`, true);
+        }
     }
 
     compileWorkspace() {
@@ -728,7 +986,7 @@ export class UIAPduinoScratchExtension {
     async flashWorkspaceSerial() {
         const result = this.compileWorkspace();
         if (!('serial' in navigator)) {
-            this.lastStatus = 'WebSerial unsupported in this browser';
+            this._setStatus('このブラウザは WebSerial 非対応です', true);
             return;
         }
         const port = await navigator.serial.requestPort();
@@ -757,7 +1015,7 @@ export class UIAPduinoScratchExtension {
             const cCrc = crc16Ccitt(commit, 2, 5);
             commit[5] = cCrc & 0xff; commit[6] = (cCrc >> 8) & 0xff;
             await writer.write(commit);
-            this.lastStatus = \`Flashed \${result.rawSize}B (\${pages} pages)\`;
+            this._setStatus(\`Serial書込完了: \${result.rawSize}B (\${pages}頁)\`);
         } finally {
             writer.releaseLock();
             await port.close();
@@ -766,8 +1024,19 @@ export class UIAPduinoScratchExtension {
 
     async flashWorkspaceUsb() {
         const result = this.compileWorkspace();
+        if ('hid' in navigator) {
+            try {
+                this._setStatus(\`ブロック書込開始 (\${result.rawSize}B -> 0x08003000)...\`);
+                const res = await flashViaRv003WebHid(USER_FLASH_BASE, result.binary, (s) => this._setStatus(s));
+                this._setStatus(\`WebHID書込完了: \${res.bytes}B (\${res.pages}頁 -> 0x08003000)\`);
+            } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                this._setStatus(\`WebHID書込エラー: \${msg}\`, true);
+            }
+            return;
+        }
         if (!('usb' in navigator)) {
-            this.lastStatus = 'WebUSB unsupported in this browser';
+            this._setStatus('このブラウザは WebHID / WebUSB 非対応です', true);
             return;
         }
         const dev = await navigator.usb.requestDevice({
@@ -798,7 +1067,7 @@ export class UIAPduinoScratchExtension {
                 requestType: 'class', recipient: 'interface',
                 request: 0x09, value: 0x03aa, index: 0,
             }, new Uint8Array([0xaa, 0x5a, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-            this.lastStatus = \`USB Flashed \${result.rawSize}B (\${pages} pages)\`;
+            this._setStatus(\`USB書込完了: \${result.rawSize}B (\${pages}頁)\`);
         } finally {
             await dev.close();
         }

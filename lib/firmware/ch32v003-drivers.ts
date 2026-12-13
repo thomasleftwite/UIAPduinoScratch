@@ -4,7 +4,11 @@ export const HAL_CH32V003_C = `/* hal_ch32v003.c - UIAPduino (CH32V003F4U6) Regi
  * Drivers: GPIO (12 protected-safe pins), TIM1/TIM2 PWM & Tone, 10-bit ADC1,
  *          Hardware I2C1 (PC1/PC2), 800kHz WS2812B NeoPixel, UART1 115200bps
  */
+#if __has_include("ch32fun.h")
+#include "ch32fun.h"
+#else
 #include "ch32v003fun.h"
+#endif
 #include "isa_opcodes.h"
 #include "vm_hal.h"
 
@@ -219,8 +223,8 @@ static void tim1_ensure_init(uint16_t psc, uint16_t arr) {
 static void tim2_ensure_init(uint16_t psc, uint16_t arr) {
     if (!g_tim2_ready) {
         RCC->APB1PCENR |= RCC_APB1Periph_TIM2;
-        /* Partial remap 1: TIM2_CH3 -> PC0 (without enabling CH1/CH2 on PD3/PD4) */
-        AFIO->PCFR1 = (AFIO->PCFR1 & ~AFIO_PCFR1_TIM2_REMAP) | AFIO_PCFR1_TIM2_REMAP_PARTIALREMAP1;
+        /* Default mapping (NOREMAP): TIM2_CH3 -> PC0 (without touching CH1/CH2 on PD3/PD4) */
+        AFIO->PCFR1 = (AFIO->PCFR1 & ~AFIO_PCFR1_TIM2_REMAP) | AFIO_PCFR1_TIM2_REMAP_NOREMAP;
         TIM2->CHCTLR2 = (6u << 4) | (1u << 3); /* PWM1 + preload CH3 */
         TIM2->CTLR1 = TIM_ARPE;
         g_tim2_ready = 1u;
@@ -229,6 +233,21 @@ static void tim2_ensure_init(uint16_t psc, uint16_t arr) {
     TIM2->ATRLR = arr;
     TIM2->SWEVGR = TIM_UG;
     TIM2->CTLR1 |= TIM_CEN;
+}
+
+static void pwm_start_ccr(uint8_t pwm_id, uint16_t psc, uint16_t arr, uint16_t ccr) {
+    if (pwm_id < 4u) {
+        tim1_ensure_init(psc, arr);
+        if (pwm_id == 0u) TIM1->CH1CVR = ccr;
+        else if (pwm_id == 1u) TIM1->CH2CVR = ccr;
+        else if (pwm_id == 2u) TIM1->CH3CVR = ccr;
+        else TIM1->CH4CVR = ccr;
+        TIM1->CCER |= (1u << (pwm_id * 4u));
+    } else {
+        tim2_ensure_init(psc, arr);
+        TIM2->CH3CVR = ccr;
+        TIM2->CCER |= (1u << 8);
+    }
 }
 
 void hal_pwm_write(int32_t pin, int32_t duty) {
@@ -240,20 +259,8 @@ void hal_pwm_write(int32_t pin, int32_t duty) {
     if (duty > 255) duty = 255;
 
     set_pin_cfg(hw->port, hw->pin_bit, 0x0Bu); /* AF_PP 50MHz */
-
-    if (hw->pwm_id < 4u) {
-        /* ~1kHz PWM: 48MHz / (187 * 256) = 1002 Hz */
-        tim1_ensure_init(186u, 255u);
-        if (hw->pwm_id == 0u) TIM1->CH1CVR = (uint16_t)duty;
-        else if (hw->pwm_id == 1u) TIM1->CH2CVR = (uint16_t)duty;
-        else if (hw->pwm_id == 2u) TIM1->CH3CVR = (uint16_t)duty;
-        else TIM1->CH4CVR = (uint16_t)duty;
-        TIM1->CCER |= (1u << (hw->pwm_id * 4u));
-    } else {
-        tim2_ensure_init(186u, 255u);
-        TIM2->CH3CVR = (uint16_t)duty;
-        TIM2->CCER |= (1u << 8);
-    }
+    /* ~1kHz PWM: 48MHz / (187 * 256) = 1002 Hz */
+    pwm_start_ccr(hw->pwm_id, 186u, 255u, (uint16_t)duty);
 }
 
 void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
@@ -270,21 +277,8 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
 
     /* Timer clock = 48MHz / 48 = 1MHz -> arr = 1000000 / freq_hz */
     uint16_t arr = (uint16_t)(1000000u / (uint32_t)freq_hz);
-    uint16_t half = arr >> 1;
     set_pin_cfg(hw->port, hw->pin_bit, 0x0Bu);
-
-    if (hw->pwm_id < 4u) {
-        tim1_ensure_init(47u, arr);
-        if (hw->pwm_id == 0u) TIM1->CH1CVR = half;
-        else if (hw->pwm_id == 1u) TIM1->CH2CVR = half;
-        else if (hw->pwm_id == 2u) TIM1->CH3CVR = half;
-        else TIM1->CH4CVR = half;
-        TIM1->CCER |= (1u << (hw->pwm_id * 4u));
-    } else {
-        tim2_ensure_init(47u, arr);
-        TIM2->CH3CVR = half;
-        TIM2->CCER |= (1u << 8);
-    }
+    pwm_start_ccr(hw->pwm_id, 47u, arr, (uint16_t)(arr >> 1));
 
     if (duration_ms > 0) {
         if (duration_ms > 2000) duration_ms = 2000;
@@ -501,21 +495,41 @@ void proto_poll(uaps_vm_t *vm, uint8_t *vm_active);
 `;
 
 export const FLASH_PROTO_C = `/* flash_proto.c - Protected 64B Fast Flash Programming & Serial/USB Frame Parser */
+#if __has_include("ch32fun.h")
+#include "ch32fun.h"
+#else
 #include "ch32v003fun.h"
+#endif
 #include "flash_proto.h"
 #include "vm_hal.h"
 
 void hal_uart_putc(uint8_t ch);
 int  hal_uart_getc_nonblock(uint8_t *out);
 
+#ifndef FLASH_KEY1
 #define FLASH_KEY1      0x45670123u
+#endif
+#ifndef FLASH_KEY2
 #define FLASH_KEY2      0xCDEF89ABu
+#endif
+#ifndef CR_PAGE_PG
 #define CR_PAGE_PG      (1u << 16)
+#endif
+#ifndef CR_PAGE_ER
 #define CR_PAGE_ER      (1u << 17)
+#endif
+#ifndef CR_BUF_LOAD
 #define CR_BUF_LOAD     (1u << 18)
+#endif
+#ifndef CR_BUF_RST
 #define CR_BUF_RST      (1u << 19)
+#endif
+#ifndef CR_STRT_Set
 #define CR_STRT_Set     (1u << 6)
+#endif
+#ifndef SR_BSY
 #define SR_BSY          (1u << 0)
+#endif
 
 static int flash_wait_busy(void) {
     uint32_t t = 100000u;
@@ -751,7 +765,11 @@ void proto_poll(uaps_vm_t *vm, uint8_t *vm_active) {
 `;
 
 export const MAIN_M3_C = `/* main.c - CH32V003 (UIAPduino) Full VM + Drivers + Live Flash Receiver (M3) */
+#if __has_include("ch32fun.h")
+#include "ch32fun.h"
+#else
 #include "ch32v003fun.h"
+#endif
 #include "vm.h"
 #include "vm_hal.h"
 #include "flash_proto.h"
@@ -790,19 +808,42 @@ int main(void) {
 }
 `;
 
-export const MAKEFILE_M3_TXT = `# Makefile for UIAPduinoScratch CH32V003 VM + M3 Drivers (ch32v003fun)
-TARGET := uaps_vm
+export const MAKEFILE_M3_TXT = `# Makefile for UIAPduinoScratch CH32V003 VM + M3 Drivers (ch32fun / ch32v003fun)
+TARGET := main
 ADDITIONAL_C_FILES += vm.c hal_ch32v003.c flash_proto.c
 TARGET_MCU ?= CH32V003
-CH32FUN ?= ./ch32v003fun/ch32v003fun
+LINKER_SCRIPT := ch32v003_uaps.ld
+WRITE_SECTION := 0x08000800
 
-CFLAGS += -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror
-LDFLAGS += -Wl,--gc-sections -T ch32v003_uaps.ld
+ifndef CH32FUN
+  ifneq ($(wildcard ./ch32fun/ch32fun/ch32fun.mk),)
+    CH32FUN := ./ch32fun/ch32fun
+  else ifneq ($(wildcard ../ch32fun/ch32fun/ch32fun.mk),)
+    CH32FUN := ../ch32fun/ch32fun
+  else ifneq ($(wildcard ./ch32v003fun/ch32v003fun/ch32v003fun.mk),)
+    CH32FUN := ./ch32v003fun/ch32v003fun
+  else ifneq ($(wildcard ../ch32v003fun/ch32v003fun/ch32v003fun.mk),)
+    CH32FUN := ../ch32v003fun/ch32v003fun
+  endif
+endif
 
-include $(CH32FUN)/ch32v003fun.mk
+ifneq ($(wildcard $(CH32FUN)/ch32fun.mk),)
+  CH32FUN_MK := $(CH32FUN)/ch32fun.mk
+else ifneq ($(wildcard $(CH32FUN)/ch32v003fun.mk),)
+  CH32FUN_MK := $(CH32FUN)/ch32v003fun.mk
+else
+  $(error ch32fun not found. Run: git clone https://github.com/cnlohr/ch32fun.git or pass CH32FUN=<path>)
+endif
+
+EXTRA_CFLAGS += -Os -Wall -Wextra
+
+include $(CH32FUN_MK)
+
+flash : cv_flash
+clean : cv_clean
 
 flash_uiapduino: $(TARGET).bin
-\tminichlink -w $(TARGET).bin 0x08000800
+\t$(MINICHLINK)/minichlink -w $(TARGET).bin 0x08000800 -b
 `;
 
 export function getM3DriverFiles(): FirmwareFile[] {

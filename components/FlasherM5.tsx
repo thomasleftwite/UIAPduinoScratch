@@ -2,6 +2,7 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {
+  Cpu,
   Cable,
   CheckCircle2,
   Download,
@@ -15,8 +16,10 @@ import {
 } from 'lucide-react';
 import {VM_LIMITS} from '@/lib/isa/opcodes';
 import {crc16Ccitt} from '@/lib/isa/binary';
+import {PREBUILT_VM_META} from '@/lib/firmware/prebuilt-vm';
 import {PROTO_CMD} from '@/lib/protocol/uaps-proto';
 import {
+  flashFirmwareViaWebHid,
   flashViaWebSerial,
   flashViaWebUsb,
   getBrowserSupport,
@@ -71,6 +74,7 @@ export default function FlasherM5({
   const [support, setSupport] = useState<BrowserSupportStatus>({
     webSerial: false,
     webUsb: false,
+    webHid: false,
     secureContext: false,
   });
   const [isFlashing, setIsFlashing] = useState<boolean>(false);
@@ -149,11 +153,27 @@ export default function FlasherM5({
       let res: FlashResult;
       if (activeTransport === 'webserial') {
         res = await flashViaWebSerial(bytecode, setProgress, appendLog);
-      } else if (activeTransport === 'webusb') {
+      } else if (activeTransport === 'webusb' || activeTransport === 'webhid') {
         res = await flashViaWebUsb(bytecode, setProgress, appendLog);
       } else {
         res = await runLoopbackFlashTest(bytecode, setProgress, appendLog);
       }
+      setResult(res);
+    } finally {
+      setIsFlashing(false);
+    }
+  };
+
+  const handleFlashVmFirmware = async () => {
+    if (isFlashing) return;
+    setIsFlashing(true);
+    setResult(null);
+    setLogs([]);
+    appendLog(
+      `VM ファームウェア本体書込開始: ${PREBUILT_VM_META.fileName} (${PREBUILT_VM_META.sizeBytes}B -> 0x08000800)`,
+    );
+    try {
+      const res = await flashFirmwareViaWebHid(setProgress, appendLog);
       setResult(res);
     } finally {
       setIsFlashing(false);
@@ -213,6 +233,57 @@ export default function FlasherM5({
             <Package className="h-3.5 w-3.5" aria-hidden="true" />
             <span>FW + .mjs 一式スクリプト (.sh)</span>
           </button>
+        </div>
+      </div>
+
+      {/* Prebuilt Ready-to-Flash VM Firmware Banner (0x08000800) */}
+      <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Cpu className="h-4 w-4 text-teal-700" aria-hidden="true" />
+              <span className="font-display text-sm font-semibold text-slate-900">
+                事前ビルド済み VM ファームウェア本体 (0x08000800)
+              </span>
+              <span className="font-mono text-xs text-teal-800 bg-white border border-teal-200 rounded px-2 py-0.5 tabular-nums">
+                Flash {PREBUILT_VM_META.sizeBytes} B / 10 KB · RAM {PREBUILT_VM_META.ramBytes} B / 2 KB
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              RISC-V GCC + cnlohr/ch32fun でビルド済みのバイナリです。Windows に GCC を入れなくてもブラウザ（WebHID / RV003USB）または minichlink から直接書き込めます。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleFlashVmFirmware}
+              disabled={isFlashing || !support.webHid}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Usb className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>VM本体を直接書込 (WebHID)</span>
+            </button>
+            <a
+              href="/api/firmware?format=bin"
+              download={PREBUILT_VM_META.fileName}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>uaps_vm.bin</span>
+            </a>
+            <a
+              href="/api/firmware?format=hex"
+              download={PREBUILT_VM_META.hexFileName}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>uaps_vm.hex</span>
+            </a>
+          </div>
+        </div>
+        <div className="font-mono text-[11px] text-slate-700 bg-white border border-teal-200/80 rounded px-3 py-1.5 overflow-x-auto">
+          minichlink 直接書込例: .\ch32fun\minichlink\minichlink.exe -w prebuilt\uaps_vm.bin 0x08000800 -b · SHA256={PREBUILT_VM_META.sha256.slice(0, 16)}...
         </div>
       </div>
 
@@ -294,10 +365,10 @@ export default function FlasherM5({
               <div className="flex items-center justify-between">
                 <Usb className="h-4 w-4 text-teal-700" aria-hidden="true" />
                 <span className="font-mono text-[11px] text-slate-500">
-                  {support.webUsb ? '利用可' : '非対応'}
+                  {support.webHid || support.webUsb ? '利用可' : '非対応'}
                 </span>
               </div>
-              <div className="mt-1.5 text-xs font-semibold text-slate-900">WebUSB</div>
+              <div className="mt-1.5 text-xs font-semibold text-slate-900">WebHID / USB</div>
               <div className="text-[11px] text-slate-600">RV003USB 1209:B803</div>
             </button>
 

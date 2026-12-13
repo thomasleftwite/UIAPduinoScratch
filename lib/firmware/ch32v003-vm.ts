@@ -140,7 +140,8 @@ static uint32_t vm_xorshift32(uaps_vm_t *vm) {
     return x;
 }
 
-static inline int task_push(uaps_task_t *t, int32_t val) {
+__attribute__((noinline))
+static int task_push(uaps_task_t *t, int32_t val) {
     if (t->sp >= UAPS_STACK_DEPTH) {
         t->state = TASK_FAULT;
         t->fault = FAULT_STACK_OVERFLOW;
@@ -150,7 +151,8 @@ static inline int task_push(uaps_task_t *t, int32_t val) {
     return 1;
 }
 
-static inline int task_pop(uaps_task_t *t, int32_t *out) {
+__attribute__((noinline))
+static int task_pop(uaps_task_t *t, int32_t *out) {
     if (t->sp == 0) {
         t->state = TASK_FAULT;
         t->fault = FAULT_STACK_UNDERFLOW;
@@ -160,7 +162,13 @@ static inline int task_pop(uaps_task_t *t, int32_t *out) {
     return 1;
 }
 
-static inline int task_peek(uaps_task_t *t, int32_t *out) {
+__attribute__((noinline))
+static int task_pop2(uaps_task_t *t, int32_t *a, int32_t *b) {
+    return task_pop(t, b) && task_pop(t, a);
+}
+
+__attribute__((noinline))
+static int task_peek(uaps_task_t *t, int32_t *out) {
     if (t->sp == 0) {
         t->state = TASK_FAULT;
         t->fault = FAULT_STACK_UNDERFLOW;
@@ -170,7 +178,18 @@ static inline int task_peek(uaps_task_t *t, int32_t *out) {
     return 1;
 }
 
-static inline int task_jump_rel(uaps_vm_t *vm, uaps_task_t *t, uint16_t next_base, int16_t rel16) {
+__attribute__((noinline))
+static int task_need_bytes(uaps_vm_t *vm, uaps_task_t *t, uint8_t n) {
+    if (t->pc + (uint16_t)n > vm->code_size) {
+        t->state = TASK_FAULT;
+        t->fault = FAULT_BAD_JUMP;
+        return 0;
+    }
+    return 1;
+}
+
+__attribute__((noinline))
+static int task_jump_rel(uaps_vm_t *vm, uaps_task_t *t, uint16_t next_base, int16_t rel16) {
     int32_t target = (int32_t)next_base + (int32_t)rel16;
     if (target < (int32_t)UAPS_HEADER_SIZE || target >= (int32_t)vm->code_size) {
         t->state = TASK_FAULT;
@@ -365,7 +384,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 return;
 
             case OP_BROADCAST:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 2u)) return;
                 vm->broadcast_pending |= (1u << (code[t->pc + 1u] & 31u));
                 t->pc += 2u;
                 break;
@@ -381,7 +400,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_RANDOM:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 if (a > b) { c = a; a = b; b = c; }
                 {
                     uint32_t span = (uint32_t)(b - a) + 1u;
@@ -402,19 +421,19 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_PUSH_I8:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 2u)) return;
                 if (!task_push(t, (int32_t)(int8_t)code[t->pc + 1u])) return;
                 t->pc += 2u;
                 break;
 
             case OP_PUSH_I16:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 3u)) return;
                 if (!task_push(t, (int32_t)read_i16_le(&code[t->pc + 1u]))) return;
                 t->pc += 3u;
                 break;
 
             case OP_PUSH_I32:
-                if (t->pc + 5u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 5u)) return;
                 if (!task_push(t, read_i32_le(&code[t->pc + 1u]))) return;
                 t->pc += 5u;
                 break;
@@ -430,19 +449,18 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_SWAP:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 if (!task_push(t, b) || !task_push(t, a)) return;
                 t->pc += 1u;
                 break;
 
             case OP_JMP:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 3u)) return;
                 if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
                 break;
 
             case OP_JZ:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
+                if (!task_need_bytes(vm, t, 3u) || !task_pop(t, &a)) return;
                 if (a == 0) {
                     if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
                 } else {
@@ -451,8 +469,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_JNZ:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
+                if (!task_need_bytes(vm, t, 3u) || !task_pop(t, &a)) return;
                 if (a != 0) {
                     if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
                 } else {
@@ -461,8 +478,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_LOOP_BEGIN:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_peek(t, &a)) return;
+                if (!task_need_bytes(vm, t, 3u) || !task_peek(t, &a)) return;
                 if (a <= 0) {
                     t->sp--;
                     if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
@@ -472,7 +488,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_LOOP_NEXT:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 3u)) return;
                 if (t->sp == 0) { t->state = TASK_FAULT; t->fault = FAULT_STACK_UNDERFLOW; return; }
                 t->stack[t->sp - 1u] -= 1;
                 if (t->stack[t->sp - 1u] > 0) {
@@ -485,8 +501,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_WAIT_RETRY:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
+                if (!task_need_bytes(vm, t, 3u) || !task_pop(t, &a)) return;
                 if (a == 0) {
                     if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
                     return;
@@ -496,44 +511,42 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_FOREVER_YIELD:
-                if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 3u)) return;
                 if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
                 return;
 
             case OP_LOAD_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 2u)) return;
                 if (!task_push(t, vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)])) return;
                 t->pc += 2u;
                 break;
 
             case OP_STORE_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
+                if (!task_need_bytes(vm, t, 2u) || !task_pop(t, &a)) return;
                 vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)] = a;
                 t->pc += 2u;
                 break;
 
             case OP_ADD_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
+                if (!task_need_bytes(vm, t, 2u) || !task_pop(t, &a)) return;
                 vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)] += a;
                 t->pc += 2u;
                 break;
 
             case OP_ADD:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a + b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a + b)) return;
                 t->pc += 1u;
                 break;
             case OP_SUB:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a - b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a - b)) return;
                 t->pc += 1u;
                 break;
             case OP_MUL:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a * b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a * b)) return;
                 t->pc += 1u;
                 break;
             case OP_DIV:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 if (b == 0) c = 0;
                 else if (a == (-2147483647 - 1) && b == -1) c = a;
                 else c = a / b;
@@ -541,7 +554,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_MOD:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 if (b == 0) {
                     c = 0;
                 } else if (a == (-2147483647 - 1) && b == -1) {
@@ -564,64 +577,63 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_MIN:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a < b ? a : b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a < b ? a : b)) return;
                 t->pc += 1u;
                 break;
             case OP_MAX:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a > b ? a : b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a > b ? a : b)) return;
                 t->pc += 1u;
                 break;
             case OP_MAP:
                 /* Stack: val, inMin, inMax, outMin, outMax (top) */
                 if (!task_pop(t, &e) || !task_pop(t, &d) || !task_pop(t, &c) ||
-                    !task_pop(t, &b) || !task_pop(t, &a)) return;
+                    !task_pop2(t, &a, &b)) return;
                 if (c == b) {
                     if (!task_push(t, d)) return;
                 } else {
-                    int64_t num = (int64_t)(a - b) * (int64_t)(e - d);
-                    int32_t mapped = d + (int32_t)(num / (int64_t)(c - b));
+                    int32_t mapped = d + ((a - b) * (e - d)) / (c - b);
                     if (!task_push(t, mapped)) return;
                 }
                 t->pc += 1u;
                 break;
             case OP_CONSTRAIN:
                 /* Stack: val, lo, hi (top) */
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !task_pop2(t, &a, &b)) return;
                 if (b > c) { d = b; b = c; c = d; }
                 if (!task_push(t, a < b ? b : (a > c ? c : a))) return;
                 t->pc += 1u;
                 break;
 
             case OP_EQ:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a == b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a == b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_NEQ:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a != b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a != b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_LT:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a < b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a < b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_LE:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a <= b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a <= b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_GT:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a > b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a > b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_GE:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a >= b ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a >= b ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_AND:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (a != 0 && b != 0) ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, (a != 0 && b != 0) ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_OR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (a != 0 || b != 0) ? 1 : 0)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, (a != 0 || b != 0) ? 1 : 0)) return;
                 t->pc += 1u;
                 break;
             case OP_NOT:
@@ -629,34 +641,34 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_BIT_AND:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a & b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a & b)) return;
                 t->pc += 1u;
                 break;
             case OP_BIT_OR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a | b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a | b)) return;
                 t->pc += 1u;
                 break;
             case OP_BIT_XOR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a ^ b)) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a ^ b)) return;
                 t->pc += 1u;
                 break;
             case OP_SHL:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (int32_t)((uint32_t)a << (b & 31)))) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, (int32_t)((uint32_t)a << (b & 31)))) return;
                 t->pc += 1u;
                 break;
             case OP_SHR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a >> (b & 31))) return;
+                if (!task_pop2(t, &a, &b) || !task_push(t, a >> (b & 31))) return;
                 t->pc += 1u;
                 break;
 
             /* Peripherals */
             case OP_PIN_MODE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 hal_pin_mode(a, b);
                 t->pc += 1u;
                 break;
             case OP_DIGITAL_WRITE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 hal_digital_write(a, b != 0);
                 t->pc += 1u;
                 break;
@@ -674,22 +686,22 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_PWM_WRITE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 hal_pwm_write(a, b);
                 t->pc += 1u;
                 break;
             case OP_TONE:
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !task_pop2(t, &a, &b)) return;
                 hal_tone(a, b, c);
                 t->pc += 1u;
                 break;
             case OP_NEO_SET_RGB:
-                if (!task_pop(t, &d) || !task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &d) || !task_pop(t, &c) || !task_pop2(t, &a, &b)) return;
                 hal_neo_set(a, b, c, d);
                 t->pc += 1u;
                 break;
             case OP_NEO_SHOW:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 hal_neo_show(a, b);
                 t->pc += 1u;
                 break;
@@ -703,12 +715,12 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_I2C_WRITE_REG:
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !task_pop2(t, &a, &b)) return;
                 if (!task_push(t, hal_i2c_write_reg(a, b, c))) return;
                 t->pc += 1u;
                 break;
             case OP_I2C_READ_REG:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop2(t, &a, &b)) return;
                 if (!task_push(t, hal_i2c_read_reg(a, b))) return;
                 t->pc += 1u;
                 break;
@@ -718,7 +730,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_SYSCALL:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
+                if (!task_need_bytes(vm, t, 2u)) return;
                 hal_syscall(code[t->pc + 1u]);
                 t->pc += 2u;
                 break;
@@ -831,7 +843,11 @@ int vm_run_selftest(void) {
 `;
 
 export const MAIN_C = `/* main.c - CH32V003 (UIAPduino) Standalone VM Entry Point (M2 Core) */
+#if __has_include("ch32fun.h")
+#include "ch32fun.h"
+#else
 #include "ch32v003fun.h"
+#endif
 #include "vm.h"
 #include "vm_hal.h"
 
@@ -974,17 +990,38 @@ SECTIONS
         *(.text)
         *(.text.*)
         *(.rodata)
-        *(.rodata.*)
+        *(.rodata*)
+        *(.gnu.linkonce.t.*)
         . = ALIGN(4);
-        _etext = .;
     } >FLASH_VM AT>FLASH_VM
 
+    .fini :
+    {
+        KEEP(*(SORT_NONE(.fini)))
+        . = ALIGN(4);
+    } >FLASH_VM AT>FLASH_VM
+
+    PROVIDE( _etext = . );
+
     .dalign : { . = ALIGN(4); PROVIDE(_data_vma = .); } >RAM AT>FLASH_VM
+    .dlalign : { . = ALIGN(4); PROVIDE(_data_lma = .); } >FLASH_VM AT>FLASH_VM
     .data :
     {
         . = ALIGN(4);
-        PROVIDE(_data_lma = LOADADDR(.data));
+        __global_pointer$ = . + 0x3fc;
+        *(.gnu.linkonce.r.*)
         *(.data .data.*)
+        *(.gnu.linkonce.d.*)
+        . = ALIGN(8);
+        *(.sdata .sdata.*)
+        *(.sdata2*)
+        *(.gnu.linkonce.s.*)
+        . = ALIGN(8);
+        *(.srodata.cst16)
+        *(.srodata.cst8)
+        *(.srodata.cst4)
+        *(.srodata.cst2)
+        *(.srodata .srodata.*)
         . = ALIGN(4);
         PROVIDE(_edata = .);
     } >RAM AT>FLASH_VM
@@ -993,29 +1030,57 @@ SECTIONS
     {
         . = ALIGN(4);
         PROVIDE(_sbss = .);
-        *(.bss .bss.*)
-        *(COMMON)
+        *(.sbss*)
+        *(.gnu.linkonce.sb.*)
+        *(.bss*)
+        *(.gnu.linkonce.b.*)
+        *(COMMON*)
         . = ALIGN(4);
         PROVIDE(_ebss = .);
-    } >RAM AT>FLASH_VM
+    } >RAM
 
+    PROVIDE( _end = _ebss );
+    PROVIDE( end = . );
     PROVIDE(_eusrstack = ORIGIN(RAM) + LENGTH(RAM));
 }
 `;
 
-export const MAKEFILE_TXT = `# Makefile for UIAPduinoScratch CH32V003 VM (ch32v003fun)
-TARGET := uaps_vm
+export const MAKEFILE_TXT = `# Makefile for UIAPduinoScratch CH32V003 VM (ch32fun / ch32v003fun)
+TARGET := main
 ADDITIONAL_C_FILES += vm.c
 TARGET_MCU ?= CH32V003
-CH32FUN ?= ./ch32v003fun/ch32v003fun
+LINKER_SCRIPT := ch32v003_uaps.ld
+WRITE_SECTION := 0x08000800
 
-CFLAGS += -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror
-LDFLAGS += -Wl,--gc-sections -T ch32v003_uaps.ld
+ifndef CH32FUN
+  ifneq ($(wildcard ./ch32fun/ch32fun/ch32fun.mk),)
+    CH32FUN := ./ch32fun/ch32fun
+  else ifneq ($(wildcard ../ch32fun/ch32fun/ch32fun.mk),)
+    CH32FUN := ../ch32fun/ch32fun
+  else ifneq ($(wildcard ./ch32v003fun/ch32v003fun/ch32v003fun.mk),)
+    CH32FUN := ./ch32v003fun/ch32v003fun
+  else ifneq ($(wildcard ../ch32v003fun/ch32v003fun/ch32v003fun.mk),)
+    CH32FUN := ../ch32v003fun/ch32v003fun
+  endif
+endif
 
-include $(CH32FUN)/ch32v003fun.mk
+ifneq ($(wildcard $(CH32FUN)/ch32fun.mk),)
+  CH32FUN_MK := $(CH32FUN)/ch32fun.mk
+else ifneq ($(wildcard $(CH32FUN)/ch32v003fun.mk),)
+  CH32FUN_MK := $(CH32FUN)/ch32v003fun.mk
+else
+  $(error ch32fun not found. Run: git clone https://github.com/cnlohr/ch32fun.git or pass CH32FUN=<path>)
+endif
+
+EXTRA_CFLAGS += -Os -Wall -Wextra
+
+include $(CH32FUN_MK)
+
+flash : cv_flash
+clean : cv_clean
 
 flash_uiapduino: $(TARGET).bin
-\tminichlink -w $(TARGET).bin 0x08000800
+\t$(MINICHLINK)/minichlink -w $(TARGET).bin 0x08000800 -b
 `;
 
 export function getM2FirmwareFiles(isaHeader: string): FirmwareFile[] {
