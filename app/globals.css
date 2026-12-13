@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-display), "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  --font-sans: var(--font-sans), "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+}

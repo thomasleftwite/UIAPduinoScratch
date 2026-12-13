@@ -1,0 +1,6 @@
+{
+  "name": "UIAPduinoScratch",
+  "description": "Xcratch / Scratch 3.0 ブロックプログラムを汎用ASTトランスパイラと極小バイトコードVMでUIAPduino (CH32V003) へ直接書き込み自律動作させる統合開発環境",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
