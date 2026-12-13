@@ -33,6 +33,8 @@ cd firmware
 make flash
 ```
 
-### 3. Xcratch からの書き込み
-1. Xcratch に `xcratch/uiapduino-scratch.mjs` または起動中ワークベンチの `/api/xcratch-extension` を読み込みます。
+### 3. Xcratch からの読み込みと書き込み
+1. GitHub の `blob/` や `raw.githubusercontent.com` ではなく、jsDelivr CDN 経由の URL を使用して Xcratch を開きます（または「拡張機能を追加」で同 URL を入力します）：
+   - 拡張機能 URL: `https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs`
+   - 直接起動リンク: `https://xcratch.github.io/editor/?extension=https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs`
 2. ワークベンチの **Section 06 (実機書込コンソール)** または Xcratch ブロックから **WebSerial (115200bps UART1)** / **WebUSB (RV003USB)** 経由で `0x08003000` へ転送します。

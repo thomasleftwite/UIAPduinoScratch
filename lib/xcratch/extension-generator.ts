@@ -14,7 +14,15 @@ const USER_FLASH_BYTES = 4096;
 const MAX_TASKS = 4;
 const MAX_GLOBALS = 32;
 
-const Scratch = globalThis.Scratch || {
+const EXTENSION_ID = 'uiapduino';
+const ICON_DATA_URI =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="8" fill="#0F766E"/><rect x="11" y="13" width="18" height="14" rx="2" fill="none" stroke="#FFFFFF" stroke-width="2.2"/><path d="M16 9v4M24 9v4M16 27v4M24 27v4M7 20h4M29 20h4" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/></svg>'
+    );
+let extensionURL = 'https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs';
+
+const Scratch = (typeof globalThis !== 'undefined' && globalThis.Scratch) || {
     ArgumentType: {
         NUMBER: 'number',
         STRING: 'string',
@@ -468,7 +476,39 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     return { binary: bin, rawSize, paddedSize, taskCount: tasks.length, warnings };
 }
 
+export const entry = {
+    name: 'UIAPduino (CH32V003)',
+    extensionId: EXTENSION_ID,
+    extensionURL,
+    collaborator: 'UIAPduinoScratch',
+    iconURL: ICON_DATA_URI,
+    insetIconURL: ICON_DATA_URI,
+    description: 'Generic Blockly AST -> CH32V003 Bytecode VM (UAPS-ISA v1.0)',
+    tags: ['hardware', 'microcontroller'],
+    featured: true,
+    disabled: false,
+    bluetoothRequired: false,
+    internetConnectionRequired: false,
+    helpLink: 'https://github.com/thomasleftwite/UIAPduinoScratch',
+};
+
 export class UIAPduinoScratchExtension {
+    static get EXTENSION_ID() {
+        return EXTENSION_ID;
+    }
+
+    static get EXTENSION_NAME() {
+        return 'UIAPduino (CH32V003)';
+    }
+
+    static get extensionURL() {
+        return extensionURL;
+    }
+
+    static set extensionURL(url) {
+        extensionURL = url;
+    }
+
     constructor(runtime) {
         this.runtime = runtime;
         this.registry = createDefaultUapsRegistry();
@@ -477,8 +517,11 @@ export class UIAPduinoScratchExtension {
 
     getInfo() {
         return {
-            id: 'uiapduino',
+            id: EXTENSION_ID,
             name: 'UIAPduino (CH32V003)',
+            extensionURL: UIAPduinoScratchExtension.extensionURL,
+            blockIconURI: ICON_DATA_URI,
+            showStatusButton: false,
             color1: '#0F766E',
             color2: '#115E59',
             blocks: [
@@ -797,10 +840,11 @@ export class UIAPduinoScratchExtension {
     }
 }
 
-if (typeof globalThis.Scratch?.extensions?.register === 'function') {
+if (typeof globalThis !== 'undefined' && typeof globalThis.Scratch?.extensions?.register === 'function') {
     globalThis.Scratch.extensions.register(new UIAPduinoScratchExtension(globalThis.Scratch.vm?.runtime));
 }
 
+export { UIAPduinoScratchExtension as blockClass };
 export default UIAPduinoScratchExtension;
 `;
 }

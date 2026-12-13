@@ -472,7 +472,7 @@ export default function BlockTranspilerM4({
               </a>
             </div>
             <p className="text-slate-600 leading-relaxed">
-              Xcratch 上の「拡張機能を追加」から <code className="font-mono text-slate-800">/api/xcratch-extension</code> または保存した <code className="font-mono text-slate-800">uiapduino-scratch.mjs</code> を読み込むことで、Scratch 標準ブロックと UIAPduino ブロックを混在させて直接変換・書き込みできます。
+              Xcratch では <code className="font-mono text-slate-800">github.com/.../blob/...</code> や <code className="font-mono text-slate-800">raw.githubusercontent.com</code>（MIME: text/plain）は読み込めません。本アプリの <code className="font-mono text-slate-800">/api/xcratch-extension</code> または jsDelivr CDN URL（<code className="font-mono text-slate-800">https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs</code>）を指定してください。
             </p>
           </div>
         </div>
