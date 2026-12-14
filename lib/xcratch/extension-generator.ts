@@ -248,6 +248,7 @@ async function flashUserHid(binary, status) {
     if (dev.vendorId !== filter.vendorId || dev.productId !== filter.productId || dev.opened)
         throw new Error('対象機器を確認し、他の接続を閉じてください');
     await bounded(dev.open(), 'HID接続');
+    let stage = 'ブートローダー待機要求（転送前）';
     try {
         const read = (addr, size) => exchange(dev, command(READ_WORDS, addr, size));
         const write = (addr, value, delay) => {
@@ -259,8 +260,10 @@ async function flashUserHid(binary, status) {
         const control = async () => new DataView((await read(CTLR, 4)).buffer).getUint32(0, true);
         status('接続確認中');
         await exchange(dev, command(B003_HALT_WAIT_BLOB));
+        stage = 'VM確認（転送前）';
         const vector = await read(0x08000800, 4);
         if (vector.slice(0, 4).every(b => b === 255)) throw new Error('VM領域が空です');
+        stage = 'Flashロック確認・解除（消去前）';
         if (await control() & 0x8080) {
             for (const reg of [0x40022004, 0x40022008, 0x40022024]) {
                 await write(reg, 0x45670123);
@@ -272,11 +275,13 @@ async function flashUserHid(binary, status) {
         for (let off = binary.length - PAGE_SIZE; off >= 0; off -= PAGE_SIZE) {
             const addr = USER_FLASH_BASE + off;
             status('書込中 ' + ((binary.length - off) / PAGE_SIZE) + '/' + binary.length / PAGE_SIZE);
+            stage = '消去 0x' + addr.toString(16);
             await write(CTLR, 0x20000);
             await write(0x40022014, addr);
             await write(CTLR, 0x20040, 5);
             if (!(await read(addr, PAGE_SIZE)).every(v => v === 255))
                 throw new Error('消去失敗 0x' + addr.toString(16));
+            stage = '書込 0x' + addr.toString(16);
             await write(CTLR, 0x10000);
             await write(CTLR, 0x90000);
             const frame = command(B003_WRITE64_FLASH_BLOB, addr, 0x4002200c);
@@ -285,13 +290,17 @@ async function flashUserHid(binary, status) {
         }
         status('全書込ページを照合中');
         for (let off = 0; off < binary.length; off += PAGE_SIZE) {
+            stage = '照合 0x' + (USER_FLASH_BASE + off).toString(16);
             const page = await read(USER_FLASH_BASE + off, PAGE_SIZE);
             const diff = page.findIndex((v, i) => binary[off + i] !== v);
             if (diff >= 0) throw new Error('照合不一致 0x' + (USER_FLASH_BASE + off + diff).toString(16));
         }
+        stage = '照合一致・起動要求';
         status('照合一致、起動要求中');
         await bounded(dev.sendFeatureReport(0xaa, command(BOOT_APP).subarray(1)), '起動要求');
         return 'WebHID ' + binary.length + ' B 照合一致・起動命令送信済み';
+    } catch (err) {
+        throw new Error('[' + stage + '] ' + (err?.message || String(err)));
     } finally {
         await bounded(dev.close(), 'HID切断').catch(() => {});
     }
@@ -479,7 +488,12 @@ export function createDefaultUapsRegistry() {
            param: Number(ctx.getField(b, 'PIN', 0)) & 0xff,
        }))
        .registerHat('uiapduino_whenTimerMs', (b, ctx) => {
-           const ms = Number(ctx.getField(b, 'MS', 100)) || 100;
+           const input = b.inputs?.MS;
+           const node = ctx.blocks[input?.block ?? input?.shadow];
+           const raw = node?.fields?.NUM?.value ?? node?.fields?.TEXT?.value;
+           if (node && raw === undefined) throw new Error('タイマーには固定の数値を指定してください');
+           const ms = Number(raw ?? ctx.getField(b, 'MS', 100));
+           if (!Number.isFinite(ms)) throw new Error('タイマーの値が不正です');
            return { type: 0x04, param: Math.max(1, Math.min(255, Math.round(ms / 10))) };
        });
 
@@ -932,7 +946,7 @@ export class UIAPduinoScratchExtension {
                 {
                     opcode: 'flashWorkspaceUsb',
                     blockType: Scratch.BlockType.COMMAND,
-                    text: 'UIAPduino へ書込・照合 (WebHID R09)',
+                    text: 'UIAPduino へ書込・照合 (WebHID R10)',
                 },
                 {
                     opcode: 'flashStatus',

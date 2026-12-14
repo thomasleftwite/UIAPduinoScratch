@@ -3,6 +3,48 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import Ext from '../xcratch/uiapduino-scratch.mjs';
 
+function screenshotBlocks() {
+    const blocks = {};
+    function block(id, opcode, inputs = {}, next = null) {
+        const b = {id, opcode, inputs: {}, fields: {}, next};
+        blocks[id] = b;
+        for (const [key, value] of Object.entries(inputs)) {
+            const ref = typeof value === 'string' ? value : id + key;
+            if (typeof value === 'number') {
+                blocks[ref] = {id:ref, opcode:'math_number', shadow:true, fields:{NUM:{value:String(value)}}};
+            }
+            b.inputs[key] = {block:ref};
+        }
+        return b;
+    }
+    const variable = {value:'i'};
+    block('space', 'event_whenkeypressed', {}, 'flash').fields.KEY_OPTION = {value:'space'};
+    block('flash', 'uiapduino_flashWorkspaceUsb');
+    block('timer', 'uiapduino_whenTimerMs', {MS:1000}, 'show');
+    block('show', 'uiapduino_neoShow', {PIN:9, COUNT:12}, 'init');
+    block('init', 'data_setvariableto', {VALUE:0}, 'loop').fields.VARIABLE = variable;
+    block('loop', 'control_repeat', {TIMES:12, SUBSTACK:'set'});
+    block('index', 'data_variable').fields.VARIABLE = variable;
+    block('set', 'uiapduino_neoSetRgb', {INDEX:'index', R:255, G:255, B:255}, 'inc');
+    block('inc', 'data_changevariableby', {VALUE:1}, 'wait').fields.VARIABLE = variable;
+    block('wait', 'uiapduino_waitMs', {MS:50});
+    return blocks;
+}
+
+test('timer hat reads the Scratch numeric shadow, space key is host-only', () => {
+    const blocks = screenshotBlocks();
+    const ext = new Ext({targets:[{blocks:{_blocks:blocks}}]});
+    const result = ext.compileWorkspace();
+    assert.deepEqual(result.warnings, []);
+    assert.equal(result.taskCount, 1);
+    assert.equal(result.rawSize, 67);
+    assert.deepEqual([...result.binary.slice(12,16)], [4,100,32,0]);
+    assert.deepEqual([...result.binary.slice(32,37)], [0x12,9,0x12,12,0x68]);
+    delete blocks.timer.inputs.MS;
+    blocks.timer.fields.MS = {value:'250'};
+    assert.equal(ext.compileWorkspace().binary[13], 25);
+});
+
 const make = () => new Ext({targets:[{blocks:{_blocks:{
     h:{id:'h',opcode:'event_whenflagclicked',next:'a'},
     ...Object.fromEntries(Array.from({length:14}, (_,i) => [
@@ -55,6 +97,24 @@ function fakeHid(fault) {
             return new DataView(reply.buffer,reply.byteOffset+start,128-start);
         }
     };
+}
+
+for (const [code, label] of [[0x81,'ブートローダー待機要求'],[0x13,'書込 0x8003040'],[0x37,'照合一致・起動要求']]) {
+    test('stage for rejected HID send: '+label, async () => {
+        const ext=make(), dev=fakeHid();
+        const send=dev.sendFeatureReport.bind(dev);
+        dev.sendFeatureReport=async(id,data)=>{
+            if(data[3]===code)throw new DOMException('Failed to write the feature report.', 'NotAllowedError');
+            return send(id,data);
+        };
+        navigator.hid={requestDevice:async()=>[dev]};
+        await ext.flashWorkspaceUsb();
+        assert.ok(ext.flashStatus().includes(label), ext.flashStatus());
+        assert.match(ext.flashStatus(),/Failed to write the feature report/);
+        assert.equal(dev.boots,0);
+        assert.equal(dev.writes.length,code===0x37?2:0);
+        assert.ok(dev.closed);
+    });
 }
 
 for(const mode of ['full','strip','corrupt','erase','short','timeout','cancel','wrong']){
