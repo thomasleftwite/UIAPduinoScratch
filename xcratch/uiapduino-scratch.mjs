@@ -1,7 +1,7 @@
 /**
  * UIAPduinoScratch - Xcratch / Scratch 3.0 Extensible Extension (.mjs)
  * Generic Blockly AST (blocks._blocks) -> UAPS-ISA v1.0 Bytecode Transpiler
- * + Dual Transport Flasher (WebSerial UAPS-PROTO v1.0 / WebUSB RV003USB)
+ * + Dual Transport Flasher (WebSerial UAPS-PROTO v1.0 / WebHID RV003USB R09)
  */
 
 const MAGIC = [0x55, 0x41, 0x50, 0x53]; // "UAPS"
@@ -44,6 +44,229 @@ function crc16Ccitt(data, start = 0, end = data.length) {
         }
     }
     return crc;
+}
+
+function showUiToast(message, isError = false) {
+    if (typeof document === 'undefined' || !document.body) return;
+    let el = document.getElementById('uiapduino-flash-toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'uiapduino-flash-toast';
+        el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:360px;padding:10px 14px;border-radius:8px;font:600 12px/1.4 ui-sans-serif,system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.2);transition:opacity 0.2s;';
+        document.body.appendChild(el);
+    }
+    el.style.background = isError ? '#b91c1c' : '#0f766e';
+    el.style.opacity = '1';
+    el.textContent = message;
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => { el.style.opacity = '0'; }, 5000);
+}
+
+/*
+ * minichlink USB routines, https://github.com/YuukiUmeta-UIAP/ch32fun/tree/2982dfd
+ * MIT License
+ * Copyright (c) 2023-2024 CNLohr, et. al.
+ * Copyright (c) 2021 Nanjing Qinheng Microelectronics Co., Ltd.
+ * Copyright (c) 2023-2024 E. Brombaugh
+ * Copyright (c) 2023-2024 A. Mandera
+ * Copyright (c) 2005-2020 Rich Felker, et al.
+ * Copyright (c) 2013,2014 Michal Ludvig
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+const B003_HALT_WAIT_BLOB = [0x81, 0x46, 0x94, 0xc1, 0xfd, 0x56, 0x14, 0xc1, 0x82, 0x80];
+const B003_WORD_WRITE_BLOB = [
+    0x23, 0xa0, 0x05, 0x00, 0x13, 0x07, 0x45, 0x03, 0x0c, 0x43, 0x50, 0x43,
+    0x2e, 0x96, 0x21, 0x07, 0x14, 0x43, 0x94, 0xc1, 0x91, 0x05, 0x11, 0x07,
+    0xe3, 0xcc, 0xc5, 0xfe, 0x93, 0x06, 0xf0, 0xff, 0x14, 0xc1, 0x82, 0x80,
+];
+const B003_WRITE64_FLASH_BLOB = [
+    0x13, 0x07, 0x45, 0x03, 0x0c, 0x43, 0x13, 0x86, 0x05, 0x04, 0x5c, 0x43,
+    0x8c, 0xc7, 0x14, 0x47, 0x94, 0xc1, 0xb7, 0x06, 0x05, 0x00, 0xd4, 0xc3,
+    0x94, 0x41, 0x91, 0x05, 0x11, 0x07, 0xe3, 0xc8, 0xc5, 0xfe, 0xc1, 0x66,
+    0x93, 0x86, 0x06, 0x04, 0xd4, 0xc3, 0xfd, 0x56, 0x14, 0xc1, 0x82, 0x80,
+];
+function putU32Le(buf, off, val) {
+    buf[off] = val & 0xff;
+    buf[off + 1] = (val >>> 8) & 0xff;
+    buf[off + 2] = (val >>> 16) & 0xff;
+    buf[off + 3] = (val >>> 24) & 0xff;
+}
+
+// R09. UIAPduino minichlink 2982dfd, pgm-b003fun.c (MIT).
+// Offsets include the feature report ID. Only the user image may be programmed here.
+const READ_WORDS = [
+    0x23,0xa0,0x05,0x00,0x13,0x07,0x45,0x03,0x0c,0x43,0x50,0x43,
+    0x2e,0x96,0x21,0x07,0x94,0x41,0x14,0xc3,0x91,0x05,0x11,0x07,
+    0xe3,0xcc,0xc5,0xfe,0x93,0x06,0xf0,0xff,0x14,0xc1,0x82,0x80
+];
+const BOOT_APP = [
+    0x37,0x07,0x67,0x45,0xb7,0x27,0x02,0x40,0x13,0x07,0x37,0x12,
+    0x98,0xd7,0x37,0x97,0xef,0xcd,0x13,0x07,0xb7,0x9a,0x98,0xd7,
+    0x23,0xa6,0x07,0x00,0x13,0x07,0x00,0x08,0x98,0xcb,0xb7,0xf7,
+    0x00,0xe0,0x37,0x07,0x00,0x80,0x23,0xa8,0xe7,0xd0,0x82,0x80
+];
+
+function bounded(promise, label, ms = 2000) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ' タイムアウト')), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function command(code, addr, size) {
+    const bytes = new Uint8Array(128);
+    bytes.set(code, 4);
+    if (addr !== undefined) {
+        putU32Le(bytes, 52, addr);
+        putU32Le(bytes, 56, size);
+    }
+    putU32Le(bytes, 124, 0x1234abcd);
+    return bytes;
+}
+
+async function exchange(device, bytes, delay = 0) {
+    await bounded(device.sendFeatureReport(0xaa, bytes.subarray(1)), 'HID送信');
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const deadline = Date.now() + 1500;
+    while (Date.now() < deadline) {
+        const view = await bounded(device.receiveFeatureReport(0xaa), 'HID受信');
+        // Some backends include the ID, others strip it. The bootloader
+        // writes 0xffffffff into word zero, including the ID position.
+        const start = view.byteLength === 128 ? 1 : 0;
+        if (view.byteLength - start !== 127) throw new Error('HID応答長が不正です');
+        const reply = new Uint8Array(view.buffer, view.byteOffset + start, 127);
+        if (reply[0] === 255 && reply[1] === 255 && reply[2] === 255 &&
+            bytes.subarray(4, 60).every((v, i) => reply[i + 3] === v)) {
+            return reply.slice(59, 123);
+        }
+        await new Promise(resolve => setTimeout(resolve, 4));
+    }
+    throw new Error('HID応答不一致。フラッシュモードを確認してください');
+}
+
+async function flashUserHid(binary, status) {
+    if (!navigator.hid) throw new Error('WebHID対応のChromeまたはEdgeを使用してください');
+    const filter = { vendorId: 0x1209, productId: 0xb803 };
+    const selected = await navigator.hid.requestDevice({filters: [filter]});
+    if (selected.length !== 1) throw new Error('WebHIDの選択結果 ' + selected.length + ' 件。機器を取得できず、転送前に停止しました');
+    const dev = selected[0];
+    status('機器選択完了 1209:B803');
+    if (dev.vendorId !== filter.vendorId || dev.productId !== filter.productId || dev.opened)
+        throw new Error('対象機器を確認し、他の接続を閉じてください');
+    await bounded(dev.open(), 'HID接続');
+    try {
+        const read = (addr, size) => exchange(dev, command(READ_WORDS, addr, size));
+        const write = (addr, value, delay) => {
+            const frame = command(B003_WORD_WRITE_BLOB, addr, 4);
+            putU32Le(frame, 60, value);
+            return exchange(dev, frame, delay);
+        };
+        const CTLR = 0x40022010;
+        const control = async () => new DataView((await read(CTLR, 4)).buffer).getUint32(0, true);
+        status('接続確認中');
+        await exchange(dev, command(B003_HALT_WAIT_BLOB));
+        const vector = await read(0x08000800, 4);
+        if (vector.slice(0, 4).every(b => b === 255)) throw new Error('VM領域が空です');
+        if (await control() & 0x8080) {
+            for (const reg of [0x40022004, 0x40022008, 0x40022024]) {
+                await write(reg, 0x45670123);
+                await write(reg, 0xcdef89ab);
+            }
+            if (await control() & 0x8080) throw new Error('Flashロック解除失敗');
+        }
+        // Write the page containing the header last.
+        for (let off = binary.length - PAGE_SIZE; off >= 0; off -= PAGE_SIZE) {
+            const addr = USER_FLASH_BASE + off;
+            status('書込中 ' + ((binary.length - off) / PAGE_SIZE) + '/' + binary.length / PAGE_SIZE);
+            await write(CTLR, 0x20000);
+            await write(0x40022014, addr);
+            await write(CTLR, 0x20040, 5);
+            if (!(await read(addr, PAGE_SIZE)).every(v => v === 255))
+                throw new Error('消去失敗 0x' + addr.toString(16));
+            await write(CTLR, 0x10000);
+            await write(CTLR, 0x90000);
+            const frame = command(B003_WRITE64_FLASH_BLOB, addr, 0x4002200c);
+            frame.set(binary.subarray(off, off + PAGE_SIZE), 60);
+            await exchange(dev, frame, 5);
+        }
+        status('全書込ページを照合中');
+        for (let off = 0; off < binary.length; off += PAGE_SIZE) {
+            const page = await read(USER_FLASH_BASE + off, PAGE_SIZE);
+            const diff = page.findIndex((v, i) => binary[off + i] !== v);
+            if (diff >= 0) throw new Error('照合不一致 0x' + (USER_FLASH_BASE + off + diff).toString(16));
+        }
+        status('照合一致、起動要求中');
+        await bounded(dev.sendFeatureReport(0xaa, command(BOOT_APP).subarray(1)), '起動要求');
+        return 'WebHID ' + binary.length + ' B 照合一致・起動命令送信済み';
+    } finally {
+        await bounded(dev.close(), 'HID切断').catch(() => {});
+    }
+}
+
+async function flashUserSerial(binary, status) {
+    if (!navigator.serial) throw new Error('WebSerial非対応です');
+    const port = await navigator.serial.requestPort();
+    await port.open({baudRate: 115200});
+    let writer, reader;
+    try {
+        writer = port.writable.getWriter();
+        reader = port.readable.getReader();
+        const queue = [];
+        async function request(cmd, seq, payload = []) {
+            const packet = new Uint8Array(7 + payload.length);
+            packet.set([0xaa, 0x55, cmd, seq, payload.length, ...payload]);
+            new DataView(packet.buffer).setUint16(packet.length - 2, crc16Ccitt(packet, 2, packet.length - 2), true);
+            await bounded(writer.write(packet), 'UART送信');
+            const deadline = Date.now() + 1500;
+            while (Date.now() < deadline) {
+                while (queue.length >= 8) {
+                    if (queue[0] !== 0xaa || queue[1] !== 0x55) { queue.shift(); continue; }
+                    const ack = queue.splice(0, 8);
+                    if (crc16Ccitt(ack, 2, 6) !== (ack[6] | (ack[7] << 8))) throw new Error('UART応答CRC不一致');
+                    if (ack[2] !== (cmd | 0x80) || ack[3] !== 0 ||
+                        (cmd === 1 && ack[4] !== ISA_VERSION) || (cmd === 3 && ack[4] !== seq) ||
+                        (cmd === 4 && ack[4] !== binary[10])) throw new Error('UART応答異常 cmd=' + cmd + ' status=' + ack[3]);
+                    return;
+                }
+                const {value, done} = await bounded(reader.read(), 'UART応答', deadline - Date.now());
+                if (done) throw new Error('UART切断');
+                for (const v of value) queue.push(v);
+            }
+            throw new Error('UART応答タイムアウト');
+        }
+        await request(1, 0);
+        for (let off = 0; off < binary.length; off += PAGE_SIZE) {
+            status('UART送信中 ' + (1 + off / PAGE_SIZE) + '/' + binary.length / PAGE_SIZE);
+            await request(3, off / PAGE_SIZE, binary.subarray(off, off + PAGE_SIZE));
+        }
+        await request(4, 0);
+        return 'UART 全ページと実行要求のACK確認済み（読戻しなし）';
+    } finally {
+        if (reader) {
+            await bounded(reader.cancel(), 'UART受信終了').catch(() => {});
+            reader.releaseLock();
+        }
+        writer?.releaseLock();
+        await bounded(port.close(), 'UART切断').catch(() => {});
+    }
 }
 
 /**
@@ -340,6 +563,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     };
 
     const topHats = Object.values(blocks).filter((b) => (!b.parent || b.topLevel) && registry.hats.has(b.opcode));
+    if (topHats.length > MAX_TASKS) throw new Error("開始ブロックは4個までです");
     const tasks = [];
 
     for (const hat of topHats.slice(0, MAX_TASKS)) {
@@ -532,7 +756,12 @@ export class UIAPduinoScratchExtension {
                 {
                     opcode: 'flashWorkspaceUsb',
                     blockType: Scratch.BlockType.COMMAND,
-                    text: 'ワークスペースを UIAPduino へ書込 (WebUSB)',
+                    text: 'UIAPduino へ書込・照合 (WebHID R09)',
+                },
+                {
+                    opcode: 'flashStatus',
+                    blockType: Scratch.BlockType.REPORTER,
+                    text: 'UIAPduino 書込ステータス',
                 },
                 {
                     opcode: 'whenBoot',
@@ -715,92 +944,55 @@ export class UIAPduinoScratchExtension {
         };
     }
 
+    _setStatus(msg, isError = false) {
+        this.lastStatus = msg;
+        showUiToast(msg, isError);
+    }
+
+    flashStatus() {
+        return this.lastStatus;
+    }
+
     compileWorkspace() {
         const merged = {};
         const targets = this.runtime?.targets || [];
         for (const t of targets) {
+            if (t?.isOriginal === false) continue;
             if (t?.blocks?._blocks) Object.assign(merged, t.blocks._blocks);
         }
         return transpileScratchBlocks(merged, this.registry);
     }
 
-    async flashWorkspaceSerial() {
-        const result = this.compileWorkspace();
-        if (!('serial' in navigator)) {
-            this.lastStatus = 'WebSerial unsupported in this browser';
-            return;
-        }
-        const port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 115200 });
-        const writer = port.writable.getWriter();
+    async _flashWorkspace(transport) {
+        if (this._busy) return;
+        this._busy = true;
         try {
-            const ping = new Uint8Array([0xaa, 0x55, 0x01, 0x00, 0x00, 0x00, 0x00]);
-            const pCrc = crc16Ccitt(ping, 2, 5);
-            ping[5] = pCrc & 0xff; ping[6] = (pCrc >> 8) & 0xff;
-            await writer.write(ping);
-            await new Promise((r) => setTimeout(r, 15));
-
-            const pages = result.binary.length / PAGE_SIZE;
-            for (let p = 0; p < pages; p++) {
-                const chunk = result.binary.subarray(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
-                const frame = new Uint8Array(71);
-                frame[0] = 0xaa; frame[1] = 0x55; frame[2] = 0x03; frame[3] = p; frame[4] = 64;
-                frame.set(chunk, 5);
-                const crc = crc16Ccitt(frame, 2, 69);
-                frame[69] = crc & 0xff; frame[70] = (crc >> 8) & 0xff;
-                await writer.write(frame);
-                await new Promise((r) => setTimeout(r, 15));
-            }
-            const commit = new Uint8Array(7);
-            commit[0] = 0xaa; commit[1] = 0x55; commit[2] = 0x04; commit[3] = 0; commit[4] = 0;
-            const cCrc = crc16Ccitt(commit, 2, 5);
-            commit[5] = cCrc & 0xff; commit[6] = (cCrc >> 8) & 0xff;
-            await writer.write(commit);
-            this.lastStatus = `Flashed ${result.rawSize}B (${pages} pages)`;
+            const {binary, warnings} = this.compileWorkspace();
+            if (warnings.length) throw new Error(warnings[0]);
+            const size = binary[6] | (binary[7] << 8);
+            if (binary.length > USER_FLASH_BYTES || size <= HEADER_SIZE ||
+                Math.ceil(size / PAGE_SIZE) * PAGE_SIZE !== binary.length ||
+                !MAGIC.every((b, i) => binary[i] === b) || binary[4] !== ISA_VERSION ||
+                !binary[10] || binary[10] > MAX_TASKS ||
+                crc16Ccitt(binary, 10, size) !== (binary[8] | (binary[9] << 8)))
+                throw new Error('UAPSイメージが不正です');
+            this._setStatus('機器を選択してください');
+            const result = await transport(binary, msg => this._setStatus(msg));
+            this._setStatus(result);
+        } catch (err) {
+            this._setStatus('書込中止 ' + (err?.message || String(err)), true);
         } finally {
-            writer.releaseLock();
-            await port.close();
+            this._busy = false;
         }
     }
 
-    async flashWorkspaceUsb() {
-        const result = this.compileWorkspace();
-        if (!('usb' in navigator)) {
-            this.lastStatus = 'WebUSB unsupported in this browser';
-            return;
-        }
-        const dev = await navigator.usb.requestDevice({
-            filters: [{ vendorId: 0x1209, productId: 0xb803 }, { vendorId: 0x1209 }],
-        });
-        await dev.open();
-        if (dev.configuration === null) await dev.selectConfiguration(1);
-        await dev.claimInterface(0);
-        try {
-            const pages = result.binary.length / PAGE_SIZE;
-            for (let p = 0; p < pages; p++) {
-                const addr = USER_FLASH_BASE + p * PAGE_SIZE;
-                const chunk = result.binary.subarray(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
-                const pkt = new Uint8Array(72);
-                pkt[0] = 0xaa; pkt[1] = 0x55;
-                pkt[2] = addr & 0xff; pkt[3] = (addr >> 8) & 0xff;
-                pkt[4] = (addr >> 16) & 0xff; pkt[5] = (addr >> 24) & 0xff;
-                pkt.set(chunk, 6);
-                const crc = crc16Ccitt(pkt, 2, 70);
-                pkt[70] = crc & 0xff; pkt[71] = (crc >> 8) & 0xff;
-                await dev.controlTransferOut({
-                    requestType: 'class', recipient: 'interface',
-                    request: 0x09, value: 0x03aa, index: 0,
-                }, pkt);
-                await new Promise((r) => setTimeout(r, 12));
-            }
-            await dev.controlTransferOut({
-                requestType: 'class', recipient: 'interface',
-                request: 0x09, value: 0x03aa, index: 0,
-            }, new Uint8Array([0xaa, 0x5a, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-            this.lastStatus = `USB Flashed ${result.rawSize}B (${pages} pages)`;
-        } finally {
-            await dev.close();
-        }
+    flashWorkspaceSerial() {
+        return this._flashWorkspace(flashUserSerial);
+    }
+
+    // Preserve the original opcode in existing .sb3 projects.
+    flashWorkspaceUsb() {
+        return this._flashWorkspace(flashUserHid);
     }
 
     // Fallback runtime stubs when previewed inside browser Scratch stage

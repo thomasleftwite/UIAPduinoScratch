@@ -1,5 +1,7 @@
 # UIAPduinoScratch 実機エンドツーエンド検証手順書 (M5)
 
+> 旧設計の試験計画です。以下のFlash先頭の配置、ビルド手順、UART起動メッセージ、WebUSB転送はR02〜R09の実機確認と異なります。現行の[検証結果](verification-r01-r09.md)と[WebHID手順](R09.md)を参照してください。
+
 ## 1. 全体メモリマップとシステム構成
 - **ターゲットMCU**: WCH CH32V003F4U6 (RV32EC, 48 MHz, Flash 16KB / SRAM 2KB)
 - **Flash 構成**:
