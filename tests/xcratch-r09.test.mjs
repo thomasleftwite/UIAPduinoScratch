@@ -197,7 +197,7 @@ function crc(bytes) {
     }
     return n;
 }
-for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZero','max']){
+for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZero','max','transientReceive','failedReceive','flashStatus5']){
     test('R11 running '+fault,async()=>{
         const ext=make(), pages=new Map(), ops=[];
         if(fault==='max'){
@@ -209,7 +209,7 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             blocks.v={opcode:'math_number',fields:{NUM:{value:2}}};
             ext.runtime.targets[0].blocks._blocks=blocks;
         }
-        let reply,closed=false,first=true;
+        let reply,closed=false,first=true,receiveErrors=0;
         const dev={vendorId:0x1209,productId:0xd004,productName:fault==='wrongDevice'?'other':'UIAPduino UAPS R11',
             async open(){},async close(){closed=true;},
             async sendFeatureReport(id,frame){
@@ -220,7 +220,12 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
                 ops.push(op);
                 reply=Buffer.from(frame);
                 reply[2]|=128;
-                if(op===3)pages.set(p,frame.slice(6,70));
+                if(op===3){
+                    if(fault==='flashStatus5'){
+                        reply[5]=5;
+                        reply[6]=4;
+                    } else pages.set(p,frame.slice(6,70));
+                }
                 if(op===4){
                     reply.set(pages.get(p),6);
                     if(fault==='mismatch')reply[6]^=1;
@@ -231,6 +236,11 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             },
             async receiveFeatureReport(id){
                 assert.equal(id,0);
+                if((fault==='failedReceive' && ops.at(-1)===3) ||
+                    (fault==='transientReceive' && ops.at(-1)===3 && receiveErrors===0)){
+                    receiveErrors++;
+                    throw new DOMException('Failed to receive the feature report.', 'NotAllowedError');
+                }
                 if(fault==='busy'&&first){first=false;return new DataView(new ArrayBuffer(72));}
                 const data=fault==='idZero'?Buffer.concat([Buffer.alloc(1),reply]):reply;
                 return new DataView(data.buffer,data.byteOffset,data.length);
@@ -240,7 +250,7 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             return [dev];
         }};
         await ext.flashRunning();
-        if(['ok','busy','idZero','max'].includes(fault)){
+        if(['ok','busy','idZero','max','transientReceive'].includes(fault)){
             assert.match(ext.flashStatus(),/VM開始応答あり/);
             const expected=ext.compileWorkspace().binary;
             assert.equal(pages.size,fault==='max'?64:2);
@@ -250,7 +260,15 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
         }else{
             assert.match(ext.flashStatus(),/書込中止/);
             if(fault!=='vmError')assert.ok(!ops.includes(5));
-            if(fault!=='mismatch' && fault!=='vmError')assert.equal(pages.size,0);
+            if(fault==='flashStatus5'){
+                assert.match(ext.flashStatus(),/書き込み ページ 2.*R11エラー 5.*消去/);
+                assert.deepEqual(ops,[1,2,3]);
+            }
+            if(fault==='failedReceive'){
+                assert.match(ext.flashStatus(),/書き込み ページ 2・受信/);
+                assert.deepEqual(ops,[1,2,3]);
+                assert.equal(receiveErrors,3);
+            } else if(fault!=='mismatch' && fault!=='vmError')assert.equal(pages.size,0);
         }
         assert.equal(closed,fault!=='wrongDevice');
     });
