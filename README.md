@@ -2,7 +2,7 @@
 
 [R01〜R09の検証結果](docs/verification-r01-r09.md) ・ [R09の転送手順](docs/R09.md)
 
-2026年12月14日、Windows版EdgeとChromeのローカル確認ページから、R08の256バイトをWebHIDで再転送し、読み戻しとLEDの動作を確認しました。Xcratchエディタ内で組んだプログラムの転送は未検証です。
+2026年12月15日、ChromeのXcratchからWebHIDで転送・照合し、D9のNeoPixel 12個とD2の同時動作を確認しました。[R10の実機試験とサンプル](docs/R10.md)
 
 ブラウザベースのビジュアルプログラミング環境 **Xcratch** 上でユーザーが自由に組み合わせた Scratch 3.0 / Blockly ブロックを、汎用スタックマシン命令セット（**UAPS-ISA v1.0**）へ AST トランスパイルし、超小型 RISC-V マイコン **UIAPduino（WCH CH32V003F4U6: Flash 16KB / SRAM 2KB）** へ直接書き込んで自律実行させる統合開発環境です。
 
