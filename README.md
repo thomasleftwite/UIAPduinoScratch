@@ -1,8 +1,6 @@
 # UIAPduinoScratch
 
-[R01〜R09の検証結果](docs/verification-r01-r09.md) ・ [R09の転送手順](docs/R09.md)
-
-2026年12月15日、ChromeのXcratchからWebHIDで転送・照合し、D9のNeoPixel 12個とD2の同時動作を確認しました。[R10の実機試験とサンプル](docs/R10.md)
+[R11の仕様と実機検証](docs/R11.md) · [R10の実機試験とサンプル](docs/R10.md) · [R01〜R09の検証結果](docs/verification-r01-r09.md)
 
 ブラウザベースのビジュアルプログラミング環境 **Xcratch** 上でユーザーが自由に組み合わせた Scratch 3.0 / Blockly ブロックを、汎用スタックマシン命令セット（**UAPS-ISA v1.0**）へ AST トランスパイルし、超小型 RISC-V マイコン **UIAPduino（WCH CH32V003F4U6: Flash 16KB / SRAM 2KB）** へ直接書き込んで自律実行させる統合開発環境です。
 
@@ -22,19 +20,30 @@
 | VM + Drivers | `0x08000800 - 0x08002FFF` | 10,240 B (160頁) | UAPS VM コア ＋ ペリフェラルドライバ ＋ ライブ受信 |
 | User Bytecode | `0x08003000 - 0x08003FFF` | 4,096 B (64頁) | Xcratch バイトコード格納領域（64B整列 + CRC16） |
 
-## クイックスタート
+## R11のクイックスタート
 
-### 1. Web ワークベンチの起動
+Windows版ChromeとUIAPduino CH32V003で、通常モードからのユーザーコード書き込み・照合・実行を確認済みです。
+
+### ファームウェアをフラッシュする
+
+1. [UIAPduinoXcratch_R11.bin](firmware/UIAPduinoXcratch_R11.bin) をダウンロードします。
+2. [UIAPduino拡張付きXcratch](https://xcratch.github.io/editor/?extension=https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を開き、「ファームウェアをフラッシュ」ブロックをクリックします。
+3. UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBをつなぎ、接続したらボタンを離します。
+4. 画面の案内に従って `UIAPduinoXcratch_R11.bin` を選び、「フラッシュ」を押して機器一覧の「32V003」を選びます。
+5. 「WebHID 12288 B 照合一致・起動命令送信済み」を確認します。Firmwareの先頭12 KBを対象とし、ユーザーコード領域と専用USBブートローダーは保持されます。
+
+配布バイナリは実機で動作確認したR11dと同一です。導入ブロックの実機試験では同じイメージを指定し、全12 KBの照合と再起動を確認しました。差分ページの更新はPC模擬試験で確認しました。[R11の検証記録](docs/R11.md)
+
+### ブロックコードを書き込む
+
+1. R11を導入したUIAPduinoを通常モードで接続します。USBをつなぎ直す場合はリセットボタンを押さずに接続します。
+2. Xcratchでブロックを組み、「ブロックコードを書込み（WebHID）」をクリックします。「スペースキーが押されたとき」にこのブロックをつないで実行することもできます。
+3. 機器一覧で「UIAPduino UAPS R11」を選びます。「通常WebHID … B 照合一致・VM開始応答あり」を確認します。通知が消えたら「UIAPduino 書込ステータス」ブロックで確認できます。
+4. 実機がブロックどおりに動くことを確認します。ユーザーコードはフラッシュモードへの切り替えなしで更新されます。
+
+### Webワークベンチを開発する
+
 ```bash
 npm install
 npm run dev
 ```
-
-### 2. CH32V003 VM ファームウェアの前提
-今回の実機試験では起動コード付きのR02 VMを使用しました。起動コードとビルド済みVMはこのリポジトリに含まれません。VM本体だけを `0x08000800` に書き込んでも起動位置は設定されません。従来の `make flash` 手順による再現は未確認です。ビルド依存関係とワークベンチの既知の問題は[検証記録](docs/verification-r01-r09.md)を参照してください。
-
-### 3. Xcratch からの読み込みと書き込み
-1. GitHub の `blob/` や `raw.githubusercontent.com` ではなく、jsDelivr CDN 経由の URL を使用して Xcratch を開きます（または「拡張機能を追加」で同 URL を入力します）：
-   - 拡張機能 URL: `https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs`
-   - 直接起動リンク: `https://xcratch.github.io/editor/?extension=https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs`
-2. R02 VM導入済みの機器では、[R09の書き込み手順](docs/R09.md)に従い、Xcratchの **WebHID R09** または **WebSerial (115200bps UART1)** で `0x08003000` へ転送します。CDNで旧WebUSB表示が出る場合は旧版です。

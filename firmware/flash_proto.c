@@ -6,31 +6,31 @@
 void hal_uart_putc(uint8_t ch);
 int  hal_uart_getc_nonblock(uint8_t *out);
 
-#define FLASH_KEY1      0x45670123u
-#define FLASH_KEY2      0xCDEF89ABu
-#define CR_PAGE_PG      (1u << 16)
-#define CR_PAGE_ER      (1u << 17)
-#define CR_BUF_LOAD     (1u << 18)
-#define CR_BUF_RST      (1u << 19)
-#define CR_STRT_Set     (1u << 6)
-#define SR_BSY          (1u << 0)
+#define UAPS_FLASH_KEY1      0x45670123u
+#define UAPS_FLASH_KEY2      0xCDEF89ABu
+#define UAPS_CR_PAGE_PG      (1u << 16)
+#define UAPS_CR_PAGE_ER      (1u << 17)
+#define UAPS_CR_BUF_LOAD     (1u << 18)
+#define UAPS_CR_BUF_RST      (1u << 19)
+#define UAPS_CR_STRT_Set     (1u << 6)
+#define UAPS_SR_BSY          (1u << 0)
 
 static int flash_wait_busy(void) {
     uint32_t t = 100000u;
-    while ((FLASH->STATR & SR_BSY) && --t) {}
+    while ((FLASH->STATR & UAPS_SR_BSY) && --t) {}
     return t ? 0 : -1;
 }
 
 /* Address firewall: strictly permits ONLY 0x08003000..0x08003FFF (64B aligned) */
 int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
     if (addr < UAPS_USER_FLASH_BASE ||
-        (addr + UAPS_FLASH_PAGE_SIZE) > (UAPS_USER_FLASH_BASE + UAPS_USER_FLASH_SIZE) ||
+        addr > (UAPS_USER_FLASH_BASE + UAPS_USER_FLASH_SIZE - UAPS_FLASH_PAGE_SIZE) ||
         (addr & (UAPS_FLASH_PAGE_SIZE - 1u)) != 0u) {
         return -1;
     }
 
     /* Skip erase+program wear cycle if flash already matches */
-    const uint8_t *cur = (const uint8_t *)addr;
+    const volatile uint8_t *cur = (const volatile uint8_t *)addr;
     uint8_t diff = 0;
     for (uint8_t i = 0; i < UAPS_FLASH_PAGE_SIZE; i++) {
         if (cur[i] != page64[i]) { diff = 1u; break; }
@@ -40,10 +40,10 @@ int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
     __disable_irq();
 
     /* Unlock standard + fast programming mode */
-    FLASH->KEYR = FLASH_KEY1;
-    FLASH->KEYR = FLASH_KEY2;
-    FLASH->MODEKEYR = FLASH_KEY1;
-    FLASH->MODEKEYR = FLASH_KEY2;
+    FLASH->KEYR = UAPS_FLASH_KEY1;
+    FLASH->KEYR = UAPS_FLASH_KEY2;
+    FLASH->MODEKEYR = UAPS_FLASH_KEY1;
+    FLASH->MODEKEYR = UAPS_FLASH_KEY2;
 
     if (FLASH->CTLR & (1u << 7)) { /* LOCK still set? */
         __enable_irq();
@@ -51,14 +51,14 @@ int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
     }
 
     /* 1. Fast 64-byte page erase */
-    FLASH->CTLR |= CR_PAGE_ER;
+    FLASH->CTLR |= UAPS_CR_PAGE_ER;
     FLASH->ADDR = addr;
-    FLASH->CTLR |= CR_STRT_Set;
+    FLASH->CTLR |= UAPS_CR_STRT_Set;
     if (flash_wait_busy() != 0) goto fail;
-    FLASH->CTLR &= ~CR_PAGE_ER;
+    FLASH->CTLR &= ~UAPS_CR_PAGE_ER;
 
     /* 2. Reset internal 64-byte page write buffer */
-    FLASH->CTLR |= CR_PAGE_PG | CR_BUF_RST;
+    FLASH->CTLR |= UAPS_CR_PAGE_PG | UAPS_CR_BUF_RST;
     if (flash_wait_busy() != 0) goto fail;
 
     /* 3. Load 16 x 32-bit words into page buffer */
@@ -69,15 +69,15 @@ int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
                    | ((uint32_t)page64[i * 4u + 2u] << 16)
                    | ((uint32_t)page64[i * 4u + 3u] << 24);
         dst[i] = w;
-        FLASH->CTLR |= CR_BUF_LOAD;
+        FLASH->CTLR |= UAPS_CR_BUF_LOAD;
         if (flash_wait_busy() != 0) goto fail;
     }
 
     /* 4. Commit page buffer to Flash */
     FLASH->ADDR = addr;
-    FLASH->CTLR |= CR_STRT_Set;
+    FLASH->CTLR |= UAPS_CR_STRT_Set;
     if (flash_wait_busy() != 0) goto fail;
-    FLASH->CTLR &= ~CR_PAGE_PG;
+    FLASH->CTLR &= ~UAPS_CR_PAGE_PG;
     FLASH->CTLR |= (1u << 7); /* Re-lock */
 
     __enable_irq();
@@ -89,7 +89,7 @@ int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
     return 0;
 
 fail:
-    FLASH->CTLR &= ~(CR_PAGE_PG | CR_PAGE_ER);
+    FLASH->CTLR &= ~(UAPS_CR_PAGE_PG | UAPS_CR_PAGE_ER);
     FLASH->CTLR |= (1u << 7);
     __enable_irq();
     return -2;
