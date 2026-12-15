@@ -253,20 +253,41 @@ async function flashRunningHid(binary, status) {
         frame.set([85,11,op,++seq & 255,page]);
         if (payload) frame.set(payload,6);
         new DataView(frame.buffer).setUint16(70,crc16Ccitt(frame,0,70),true);
-        await bounded(dev.sendFeatureReport(0,frame),'R11送信');
+        const phase = ['','接続確認','VM停止','書き込み','読み戻し照合','VM起動'][op] +
+            (op === 3 || op === 4 ? ' ページ ' + (page + 1) : '');
+        try {
+            await bounded(dev.sendFeatureReport(0,frame),'R11送信');
+        } catch (error) {
+            throw new Error('[' + phase + '・送信] ' + error.message, {cause: error});
+        }
+        let receiveFailures = 0;
         for (let n=0;n<30;n++) {
-            const view = await bounded(dev.receiveFeatureReport(0),'R11受信');
+            let view;
+            try {
+                view = await bounded(dev.receiveFeatureReport(0),'R11受信');
+                receiveFailures = 0;
+            } catch (error) {
+                // Retry only the GET. The device may already have executed the SET.
+                if (++receiveFailures >= 3 || !/Failed to receive (?:the )?feature report/i.test(error.message))
+                    throw new Error('[' + phase + '・受信] ' + error.message, {cause: error});
+                await new Promise(resolve=>setTimeout(resolve,20));
+                continue;
+            }
             const data = new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
             const r = data.length===73 && data[0]===0 ? data.subarray(1) : data;
             if (r.length!==72) throw new Error('R11応答長不正');
             if (r[0]===85 && r[1]===11 && r[2]===(op|128) && r[3]===frame[3] && r[4]===page) {
                 if (crc16Ccitt(r,0,70)!==(r[70]|r[71]<<8)) throw new Error('R11応答CRC不一致');
-                if (r[5]) throw new Error('R11エラー '+r[5]+' 命令 '+op+' ページ '+page);
+                if (r[5]) {
+                    const flashErrors = ['','範囲外','ロック解除','照合','消去','バッファ準備・転送','プログラム'];
+                    const detail = r[5] === 5 && flashErrors[r[6]] ? ' (' + flashErrors[r[6]] + ')' : '';
+                    throw new Error('[' + phase + '] R11エラー ' + r[5] + detail);
+                }
                 return r.slice(6,70);
             }
             await new Promise(resolve=>setTimeout(resolve,10));
         }
-        throw new Error('R11応答なし。再接続して再転送してください');
+        throw new Error('[' + phase + '・受信] R11応答なし。再接続して再転送してください');
     }
     const count = binary.length/PAGE_SIZE;
     if (!Number.isInteger(count) || count<1 || count>64) throw new Error('転送サイズ不正');
@@ -288,7 +309,7 @@ async function flashRunningHid(binary, status) {
     }
 }
 
-const R11_SHA256 = 'a65fafbcdfb4d53aa1f7165cc0dde147eebc97df8eb6eabcdce63c6b66241605';
+const R11_SHA256 = '51363389700279cace12f663ae32d225ffeda98bd615c05f6e407ae467a320cb';
 
 async function installR11(status) {
     // The Flash button provides user activation for the WebHID chooser.

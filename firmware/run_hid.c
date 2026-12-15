@@ -63,7 +63,11 @@ static int process(void) {
     if (page >= pages) return 4;
     uint32_t addr = UAPS_USER_FLASH_BASE + 64u*page;
     if (rx[2] == WRITE && remaining && page == remaining-1) {
-        if (uaps_flash_write_page(addr,rx+6)) return 5;
+        const int error = uaps_flash_write_page(addr,rx+6);
+        if (error) {
+            tx[6] = (uint8_t)-error;
+            return 5;
+        }
         remaining--;
         return 0;
     }
