@@ -41,12 +41,14 @@ static uint8_t g_tim1_ready = 0;
 static uint8_t g_tim2_ready = 0;
 static uint8_t g_adc_ready = 0;
 
+#ifndef UAPS_HID
 void SysTick_Handler(void) __attribute__((interrupt));
 void SysTick_Handler(void) {
     SysTick->SR = 0;
     g_millis++;
 }
 
+#endif
 static inline void set_pin_cfg(GPIO_TypeDef *port, uint8_t bit, uint8_t cfg4) {
     uint32_t shift = (uint32_t)bit * 4u;
     port->CFGLR = (port->CFGLR & ~(0x0Fu << shift)) | ((uint32_t)cfg4 << shift);
@@ -87,17 +89,35 @@ void hal_init(void) {
     RCC->APB2PCENR |= RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOC |
                       RCC_APB2Periph_GPIOD | RCC_APB2Periph_AFIO;
 
+#ifdef UAPS_HID
+    /* The software USB ISR requires uninterrupted timing. */
+    SysTick->CTLR = 5;
+    SysTick->CNT = 0;
+#else
     /* SysTick 1kHz tick at 48MHz HCLK */
     SysTick->CNT = 0;
     SysTick->CMP = (FUNCONF_SYSTEM_CORE_CLOCK / 1000u) - 1u;
     SysTick->CTLR = 0x0Fu;
     NVIC_EnableIRQ(SysTick_IRQn);
+#endif
 
     uart1_init_115200();
     hal_pin_mode(2, HAL_PIN_OUTPUT);
     hal_neo_clear();
 }
 
+#ifdef UAPS_HID
+static uint32_t tick_base;
+uint32_t hal_millis(void) {
+    uint32_t elapsed = (uint32_t)(SysTick->CNT - tick_base) / 48000u;
+    tick_base += elapsed * 48000u;
+    g_millis += elapsed;
+    return g_millis;
+}
+uint32_t hal_micros(void) {
+    return hal_millis() * 1000u + (uint32_t)(SysTick->CNT - tick_base) / 48u;
+}
+#else
 uint32_t hal_millis(void) { return g_millis; }
 
 uint32_t hal_micros(void) {
@@ -109,6 +129,8 @@ uint32_t hal_micros(void) {
     } while (ms1 != ms2);
     return ms1 * 1000u + (cnt / (FUNCONF_SYSTEM_CORE_CLOCK / 1000000u));
 }
+
+#endif
 
 static void disable_pwm_on_pin(uint8_t pwm_id) {
     if (pwm_id < 4u && g_tim1_ready) {
@@ -352,7 +374,12 @@ void hal_neo_show(int32_t pin, int32_t count) {
     __disable_irq();
     ws2812_send_bytes(&hw->port->BSHR, set_mask, clr_mask, g_neo_buf, (uint16_t)(count * 3));
     __enable_irq();
-    Delay_Us(60); /* >50us reset latch */
+#ifdef UAPS_HID
+    Delay_Us(60);
+#else
+    uint32_t start = SysTick->CNT;
+    while ((SysTick->CNT + 48000u - start) % 48000u < 2880u) {} /* >50us reset latch */
+#endif
 }
 
 /* --- Hardware I2C1 Driver (PC1=SDA, PC2=SCL) with bounded timeouts --- */

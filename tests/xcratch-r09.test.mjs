@@ -52,9 +52,9 @@ const make = () => new Ext({targets:[{blocks:{_blocks:{
     ]))
 }}}]});
 
-function fakeHid(fault) {
-    const base = 0x08003000;
-    const flash = new Uint8Array(4096);
+function fakeHid(fault, firmware=false) {
+    const base = firmware?0x08000000:0x08003000;
+    const flash = new Uint8Array(firmware?12288:4096);
     let reply, page, locked = true;
     return {
         vendorId:0x1209, productId:0xb803, flash, boots:0, writes:[], closed:false,
@@ -69,17 +69,17 @@ function fakeHid(fault) {
             if(f[4]===0x37){this.boots++;return;}
             if(f[4]===0x23 && f[20]===0x94){
                 if(addr===0x40022010) f.writeUInt32LE(locked?0x8080:0,60);
-                else if(addr===0x08000800) f.writeUInt32LE(0x42f0106f,60);
+                else if(!firmware && addr===0x08000800) f.writeUInt32LE(0x42f0106f,60);
                 else {
-                    assert.ok(addr>=base && addr<base+4096);
+                    assert.ok(addr>=base && addr<base+flash.length);
                     f.set(flash.slice(addr-base,addr-base+64),60);
-                    if(fault==='corrupt' && this.writes.length===2) f[60]^=1;
+                    if(fault==='corrupt' && (firmware?addr===base && this.writes.includes(0):this.writes.length===2)) f[60]^=1;
                 }
             } else if(f[4]===0x23){
                 if(addr===0x40022024 && val===0xcdef89ab)locked=false;
                 if(addr===0x40022014)page=val;
                 if(addr===0x40022010 && val===0x20040){
-                    assert.ok(!locked && page>=base && page<=base+4032 && page%64===0);
+                    assert.ok(!locked && page>=base && page<=base+flash.length-64 && page%64===0);
                     if(fault!=='erase')flash.fill(255,page-base,page-base+64);
                 }
             } else if(f[4]===0x13){
@@ -185,5 +185,143 @@ test('CDN and generator use identical R09 workspace transports',()=>{
     for(const [start,end] of [['// R09.', '/**\n * Extensible Registry'],['    compileWorkspace()','    // Fallback runtime']]){
         const part=source.slice(source.indexOf(start),source.indexOf(end)).trim();
         assert.ok(part.length>500 && tpl.includes(part));
+    }
+});
+
+// R11 application protocol. Reject failures before VM activation.
+function crc(bytes) {
+    let n=65535;
+    for(const v of bytes.subarray(0,70)){
+        n^=v<<8;
+        for(let i=0;i<8;i++)n=((n<<1)^((n&32768)?4129:0))&65535;
+    }
+    return n;
+}
+for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZero','max']){
+    test('R11 running '+fault,async()=>{
+        const ext=make(), pages=new Map(), ops=[];
+        if(fault==='max'){
+            const blocks={h:{opcode:'event_whenflagclicked',next:'b0'}};
+            for(let i=0;i<500;i++){
+                blocks['b'+i]={opcode:'uiapduino_neoSetRgb',next:i<499?'b'+(i+1):null,
+                    inputs:Object.fromEntries(['R','G','B'].map(key=>[key,{block:'v'}]))};
+            }
+            blocks.v={opcode:'math_number',fields:{NUM:{value:2}}};
+            ext.runtime.targets[0].blocks._blocks=blocks;
+        }
+        let reply,closed=false,first=true;
+        const dev={vendorId:0x1209,productId:0xd004,productName:fault==='wrongDevice'?'other':'UIAPduino UAPS R11',
+            async open(){},async close(){closed=true;},
+            async sendFeatureReport(id,frame){
+                assert.equal(id,0);
+                assert.equal(frame.length,72);
+                assert.equal(crc(frame),new DataView(frame.buffer).getUint16(70,true));
+                const op=frame[2],p=frame[4];
+                ops.push(op);
+                reply=Buffer.from(frame);
+                reply[2]|=128;
+                if(op===3)pages.set(p,frame.slice(6,70));
+                if(op===4){
+                    reply.set(pages.get(p),6);
+                    if(fault==='mismatch')reply[6]^=1;
+                }
+                if(fault==='vmError' && op===5)reply[5]=3;
+                reply.writeUInt16LE(crc(reply),70);
+                if(fault==='badCRC')reply[70]^=1;
+            },
+            async receiveFeatureReport(id){
+                assert.equal(id,0);
+                if(fault==='busy'&&first){first=false;return new DataView(new ArrayBuffer(72));}
+                const data=fault==='idZero'?Buffer.concat([Buffer.alloc(1),reply]):reply;
+                return new DataView(data.buffer,data.byteOffset,data.length);
+            }};
+        navigator.hid={requestDevice:async({filters})=>{
+            assert.equal(filters[0].productId,0xd004);
+            return [dev];
+        }};
+        await ext.flashRunning();
+        if(['ok','busy','idZero','max'].includes(fault)){
+            assert.match(ext.flashStatus(),/VM開始応答あり/);
+            const expected=ext.compileWorkspace().binary;
+            assert.equal(pages.size,fault==='max'?64:2);
+            assert.equal(ops.at(-1),5);
+            assert.deepEqual([...pages.keys()],Array.from({length:pages.size},(_,i)=>pages.size-1-i));
+            for(const [p,page] of pages)assert.deepEqual(page,expected.slice(64*p,64*p+64));
+        }else{
+            assert.match(ext.flashStatus(),/書込中止/);
+            if(fault!=='vmError')assert.ok(!ops.includes(5));
+            if(fault!=='mismatch' && fault!=='vmError')assert.equal(pages.size,0);
+        }
+        assert.equal(closed,fault!=='wrongDevice');
+    });
+}
+
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash']){
+    test('R11 firmware '+fault,async()=>{
+        const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
+        const sample=process.env.UAPS_R11_BIN ? readFileSync(process.env.UAPS_R11_BIN) : Buffer.alloc(12288,0x42);
+        const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
+        if(process.env.UAPS_R11_BIN)assert.ok(src.includes(sha));
+        const fixture=src.replace(/const R11_SHA256 = '[a-f0-9]+'/, "const R11_SHA256 = '"+sha+"'");
+        const {installR11}=await import('data:text/javascript;base64,'+Buffer.from(fixture+'\nexport {installR11};').toString('base64'));
+        const dev=fakeHid(fault,true);
+        if(fault==='alreadyInstalled')dev.flash.set(sample);
+        let files,button,cancel,note,heading,steps,calls=0;
+        navigator.hid={requestDevice:async()=>{calls++;return [dev];}};
+        globalThis.document={body:{append(){}},createElement:()=>({
+            children:[],
+            append(...nodes){
+                this.children.push(...nodes);
+                if(nodes.length===6)[heading,steps,files,button,cancel,note]=nodes;
+            },
+            setAttribute(){},showModal(){},remove(){},focus(){}
+        })};
+        try {
+            const result=installR11(()=>{});
+            assert.equal(heading.textContent,'ファームウェアをフラッシュ');
+            assert.match(steps.children[0].textContent,/リセットボタン.*USB.*ボタンを離/);
+            assert.match(steps.children[1].textContent,/UIAPduinoXcratch_R11\.bin/);
+            assert.match(steps.children[2].textContent,/フラッシュ.*32V003/);
+            assert.equal(button.textContent,'フラッシュ');
+            assert.ok(button.disabled);
+            const bytes=Uint8Array.from(sample);
+            if(fault==='badHash')bytes[0]^=1;
+            files.files=[{size:fault==='invalidSize'?64:bytes.length,arrayBuffer:async()=>bytes.buffer}];
+            await files.onchange();
+            if(['invalidSize','badHash'].includes(fault)){
+                assert.ok(button.disabled);
+                assert.match(note.textContent,/12 KB|SHA-256/);
+                cancel.onclick();
+                await assert.rejects(result,/中止/);
+                assert.equal(calls,0);
+            }else{
+                assert.equal(button.disabled,false);
+                button.onclick();
+                if(fault==='corrupt'){
+                    await assert.rejects(result,/照合不一致/);
+                    assert.equal(dev.boots,0);
+                    assert.match(note.textContent,/照合不一致/);
+                }else{
+                    assert.match(await result,/12288 B/);
+                    assert.match(note.textContent,/12288 B 照合一致/);
+                    assert.equal(cancel.textContent,'閉じる');
+                    assert.deepEqual(dev.flash,bytes);
+                    assert.equal(dev.boots,1);
+                    if(fault==='alreadyInstalled')assert.deepEqual(dev.writes,[]);
+                    else assert.equal(dev.writes.at(-1),0);
+                }
+                assert.ok(dev.closed);
+            }
+        }finally{delete globalThis.document;}
+    });
+}
+
+test('R11 palette shows the guided installer and normal WebHID transfer',()=>{
+    const blocks=Object.fromEntries(make().getInfo().blocks.filter(x=>x.opcode).map(x=>[x.opcode,x]));
+    assert.equal(blocks.installFirmware.text,'ファームウェアをフラッシュ');
+    assert.equal(blocks.flashRunning.text,'ブロックコードを書込み（WebHID）');
+    for(const opcode of ['flashWorkspaceSerial','flashWorkspaceUsb']){
+        assert.equal(blocks[opcode].hideFromPalette,true);
+        assert.equal(typeof make()[opcode],'function');
     }
 });

@@ -213,6 +213,25 @@ void vm_poll_triggers(uaps_vm_t *vm, uint32_t now_ms) {
     vm->broadcast_pending &= ~consumed_broadcast;
 }
 
+#ifdef UAPS_HID
+/* OP_MAP needs only the low 32 quotient bits. Keep libgcc's large 64-bit
+ * divider out of the 12 KiB build. |den| <= 2^31 so rem fits uint32_t. */
+static int32_t map_quotient(int64_t num, int32_t den) {
+    uint64_t bits = num < 0 ? 0u - (uint64_t)num : (uint64_t)num;
+    uint32_t divisor = den < 0 ? 0u - (uint32_t)den : (uint32_t)den;
+    uint32_t rem = 0, q = 0;
+    for (int i = 0; i < 64; ++i) {
+        rem = (rem << 1) | (uint32_t)(bits >> 63);
+        bits <<= 1;
+        q <<= 1;
+        if (rem >= divisor) { rem -= divisor; q++; }
+    }
+    return (int32_t)((num < 0) != (den < 0) ? 0u - q : q);
+}
+#else
+#define map_quotient(num, den) ((int32_t)((num) / (int64_t)(den)))
+#endif
+
 void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
     if (task_idx >= vm->active_tasks) return;
     uaps_task_t *t = &vm->tasks[task_idx];
@@ -468,7 +487,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                     if (!task_push(t, d)) return;
                 } else {
                     int64_t num = (int64_t)(a - b) * (int64_t)(e - d);
-                    int32_t mapped = d + (int32_t)(num / (int64_t)(c - b));
+                    int32_t mapped = d + map_quotient(num, c - b);
                     if (!task_push(t, mapped)) return;
                 }
                 t->pc += 1u;
