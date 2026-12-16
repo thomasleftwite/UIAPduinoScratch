@@ -42,6 +42,8 @@ static const uaps_pin_hw_t g_pin_map[12] = {
 
 static volatile uint32_t g_millis = 0;
 static uint8_t g_neo_buf[UAPS_MAX_NEOPIXELS * 3u];
+/* Largest prefix sent per pin since power-on, including any still-lit tail. */
+static uint8_t g_neo_sent_count[sizeof(g_pin_map) / sizeof(g_pin_map[0])];
 static uint8_t g_pin_modes[12];
 static uint8_t g_tim1_ready = 0;
 static uint8_t g_tim2_ready = 0;
@@ -309,6 +311,9 @@ void hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b) {
 
 void hal_neo_clear(void) {
     for (uint16_t i = 0; i < sizeof(g_neo_buf); i++) g_neo_buf[i] = 0;
+    for (uint8_t pin = 0; pin < sizeof(g_neo_sent_count); pin++) {
+        if (g_neo_sent_count[pin]) hal_neo_show(pin, g_neo_sent_count[pin]);
+    }
 }
 
 __attribute__((noinline))
@@ -349,6 +354,7 @@ static void ws2812_send_bytes(volatile uint32_t *bshr, uint32_t set_mask, uint32
 void hal_neo_show(int32_t pin, int32_t count) {
     if (pin < 0 || pin >= 12 || count <= 0) return;
     if (count > (int32_t)UAPS_MAX_NEOPIXELS) count = (int32_t)UAPS_MAX_NEOPIXELS;
+    if (count > g_neo_sent_count[pin]) g_neo_sent_count[pin] = (uint8_t)count;
 
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     hal_pin_mode(pin, HAL_PIN_OUTPUT);

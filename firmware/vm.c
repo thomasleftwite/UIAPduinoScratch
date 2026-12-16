@@ -600,11 +600,21 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (!task_pop(t, &b) || !task_pop(t, &a)) return;
                 hal_neo_show(a, b);
                 t->pc += 1u;
+#ifdef UAPS_HID
+                /* Return to the USB dispatcher between display operations. */
+                return;
+#else
                 break;
+#endif
             case OP_NEO_CLEAR:
                 hal_neo_clear();
                 t->pc += 1u;
+#ifdef UAPS_HID
+                /* Return to the USB dispatcher between display operations. */
+                return;
+#else
                 break;
+#endif
             case OP_I2C_INIT:
                 if (!task_pop(t, &a)) return;
                 hal_i2c_init(a);

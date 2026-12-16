@@ -24,14 +24,7 @@ static int flash_wait_busy(void) {
     return t ? 0 : -1;
 }
 
-/* Address firewall: strictly permits ONLY 0x08003000..0x08003FFF (64B aligned) */
-int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
-    if (addr < UAPS_USER_FLASH_BASE ||
-        addr > (UAPS_USER_FLASH_BASE + UAPS_USER_FLASH_SIZE - UAPS_FLASH_PAGE_SIZE) ||
-        (addr & (UAPS_FLASH_PAGE_SIZE - 1u)) != 0u) {
-        return -1;
-    }
-
+static int flash_write_page(uint32_t addr, const uint8_t *page64) {
     /* Skip erase+program wear cycle if flash already matches */
     const volatile uint8_t *cur = (const volatile uint8_t *)addr;
     uint8_t diff = 0;
@@ -95,6 +88,19 @@ finish:
     }
     return 0;
 }
+
+int uaps_flash_write_page(uint32_t addr, const uint8_t *page64) {
+    if (addr < UAPS_USER_FLASH_BASE ||
+        addr > UAPS_USER_FLASH_BASE + UAPS_USER_FLASH_SIZE - UAPS_FLASH_PAGE_SIZE ||
+        (addr & (UAPS_FLASH_PAGE_SIZE - 1u))) return -1;
+    return flash_write_page(addr, page64);
+}
+
+#ifdef UAPS_HID
+int uaps_flash_write_boot_record(const uint8_t *record) {
+    return flash_write_page(UAPS_BOOT_RECORD_ADDR, record);
+}
+#endif
 
 /* --- UAPS-PROTO v1.0 Non-blocking Frame Receiver (72B static buffer) --- */
 typedef enum {

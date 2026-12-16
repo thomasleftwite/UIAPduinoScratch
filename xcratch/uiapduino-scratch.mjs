@@ -204,7 +204,8 @@ async function flashRunningHid(binary, status) {
                 if (crc16Ccitt(r,0,70)!==(r[70]|r[71]<<8)) throw new Error('R11応答CRC不一致');
                 if (r[5]) {
                     const flashErrors = ['','範囲外','ロック解除','照合','消去','バッファ準備・転送','プログラム'];
-                    const detail = r[5] === 5 && flashErrors[r[6]] ? ' (' + flashErrors[r[6]] + ')' : '';
+                    const detail = r[5] === 5 && flashErrors[r[6]] ? ' (' + flashErrors[r[6]] + ')' :
+                        r[5] === 7 ? ' (更新状態を保存できませんでした)' : '';
                     throw new Error('[' + phase + '] R11エラー ' + r[5] + detail);
                 }
                 return r.slice(6,70);
@@ -226,14 +227,18 @@ async function flashRunningHid(binary, status) {
             const data = await request(4,p);
             if (data.some((v,i)=>v!==binary[p*64+i])) throw new Error('照合不一致 ページ '+p+'。再転送してください');
         }
-        await request(5);
+        try {
+            await request(5);
+        } catch (error) {
+            throw new Error('起動応答を確認できませんでした。' + error.message, {cause:error});
+        }
         return '通常WebHID '+binary.length+' B 照合一致・VM開始応答あり';
     } finally {
         await bounded(dev.close(),'切断').catch(()=>{});
     }
 }
 
-const R11_SHA256 = '51363389700279cace12f663ae32d225ffeda98bd615c05f6e407ae467a320cb';
+const R11_SHA256 = '735b48c75c42553d86384f3f9387d5404a7a42b0954a35f8bbe559e1e1ab5f87';
 
 async function installR11(status) {
     // The Flash button provides user activation for the WebHID chooser.
@@ -1187,7 +1192,10 @@ export class UIAPduinoScratchExtension {
             const result = await transport(binary, msg => this._setStatus(msg));
             this._setStatus(result);
         } catch (err) {
-            this._setStatus('書込中止 ' + (err?.message || String(err)), true);
+            const retry = transport === flashRunningHid
+                ? ' もう一度「ブロックコードを書込み（WebHID）」を実行してください。最初から書き込みます。'
+                : '';
+            this._setStatus('書込中止 ' + (err?.message || String(err)) + retry, true);
         } finally {
             this._busy = false;
         }

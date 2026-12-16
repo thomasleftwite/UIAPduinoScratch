@@ -8,7 +8,32 @@ enum { HELLO=1, BEGIN, WRITE, READ, RUN, FRAME=72 };
 static uint8_t rx[FRAME], tx[FRAME];
 static volatile uint8_t receiving, ready;
 static uaps_vm_t vm;
-static uint8_t active, pages, remaining, verified;
+static uint8_t active, pages, remaining, verified, boot_window;
+static volatile uint8_t pending_run;
+static uint32_t deadline;
+
+/* Word 0 binds the commit record to the validated image size and CRC.
+ * Word 1 is its complement. Both erased and interrupted writes fail closed. */
+static uint32_t image_record(void) {
+    const uint32_t *image = (const uint32_t *)UAPS_USER_FLASH_BASE;
+    return (image[2] & 0xffffu) << 16 | image[1] >> 16;
+}
+
+static uint8_t valid_boot_record(void) {
+    const volatile uint32_t *record = (const volatile uint32_t *)UAPS_BOOT_RECORD_ADDR;
+    uint32_t value = record[0];
+    return record[1] == ~value && value == image_record();
+}
+
+static int write_boot_record(uint8_t committed) {
+    volatile uint32_t record[UAPS_FLASH_PAGE_SIZE / sizeof(uint32_t)];
+    for (unsigned i = 0; i < sizeof(record)/sizeof(record[0]); i++) record[i] = 0;
+    if (committed) {
+        record[0] = image_record();
+        record[1] = ~record[0];
+    }
+    return uaps_flash_write_boot_record((const uint8_t *)record);
+}
 
 void usb_handle_user_in_request(struct usb_endpoint *e, uint8_t *buf, int ep,
                                 uint32_t tok, struct rv003usb_internal *usb) {
@@ -36,6 +61,8 @@ void usb_handle_hid_get_report_start(struct usb_endpoint *e, int n, uint32_t id)
     static const uint8_t busy[FRAME] = {0};
     e->opaque = ready ? (uint8_t *)busy : tx;
     e->max_len = FRAME;
+    /* Arm VM activation only for the GET that serves the RUN reply. */
+    if (!ready && pending_run == 1) pending_run = 2;
 }
 
 static uint8_t start_vm(void) {
@@ -44,21 +71,30 @@ static uint8_t start_vm(void) {
 
 static int process(void) {
     uint8_t page = rx[4];
-    if (rx[2] == HELLO) return 0;
+    if (rx[2] == HELLO) {
+        if (boot_window) boot_window = 2;
+        return 0;
+    }
     if (rx[2] == BEGIN && page && page <= 64) {
-        active = 0;
+        boot_window = active = pages = 0;
+        if (write_boot_record(0)) return 7;
         pages = remaining = page;
         verified = 0;
         return 0;
     }
-    if (!pages || active) return 1;
+    if (!pages || active || (int32_t)(hal_millis() - deadline) >= 0) {
+        pages = 0;
+        return 1;
+    }
     if (rx[2] == RUN && !remaining && verified == pages) {
         const uint8_t *image = (const uint8_t *)UAPS_USER_FLASH_BASE;
         unsigned size = image[6] | (image[7]<<8);
         if ((size+63)/64 != pages) return 2;
-        active = start_vm();
         pages = 0;
-        return active ? 0 : 3;
+        if (!start_vm()) return 3;
+        if (write_boot_record(1)) return 7;
+        pending_run = 1;
+        return 0;
     }
     if (page >= pages) return 4;
     uint32_t addr = UAPS_USER_FLASH_BASE + 64u*page;
@@ -85,7 +121,12 @@ static void service(void) {
     if (rx[0]==85 && rx[1]==11 && vm_crc16_ccitt(rx,70)==(rx[70]|(rx[71]<<8))) {
         for (int i=0;i<70;i++) tx[i] = i<5 ? rx[i] : 0;
         tx[2] |= 128;
+        pending_run = 0;
         tx[5] = process();
+        if (pages) {
+            if (tx[5]) pages = 0;
+            else deadline = hal_millis() + 5000u;
+        }
         uint16_t crc = vm_crc16_ccitt(tx,70);
         tx[70] = crc;
         tx[71] = crc>>8;
@@ -95,20 +136,7 @@ static void service(void) {
 }
 
 int main(void) {
-    /* One long pulse before PLL, VM or USB setup. No timer dependency. */
-    RCC->APB2PCENR |= RCC_APB2Periph_GPIOC;
-    GPIOC->CFGLR = (GPIOC->CFGLR & ~15u) | 3u;
-    GPIOC->BSHR = 1;
-    for (volatile unsigned n=0; n<1600000u; n++) {}
-    GPIOC->BCR = 1;
     hal_init();
-    Delay_Ms(300);
-    for (int n=0; n<2; n++) {
-        hal_digital_write(2,1);
-        Delay_Ms(160);
-        hal_digital_write(2,0);
-        Delay_Ms(160);
-    }
     /* UIAP_HID 1.2.13 uiapusb.c: release CC, present SE0 then attach.
      * PC4 and PD2 serve as CC pins on this board. */
     GPIOC->CFGLR = (GPIOC->CFGLR & ~0xf0000u) | 0x40000u;
@@ -121,11 +149,20 @@ int main(void) {
     GPIOD->BCR = 1u<<2;
     Delay_Ms(1);
     usb_setup();
-    Delay_Ms(1200); /* avoid NeoPixel IRQ masking during enumeration */
-    active = start_vm();
+    boot_window = 1;
+    uint32_t until = hal_millis() + 5000u;
+    while (boot_window && (int32_t)(hal_millis() - until) < 0) {
+        if (ready) service();
+    }
+    if (boot_window == 1 && valid_boot_record()) active = start_vm();
+    boot_window = 0;
     for (;;) {
         (void)hal_millis();
         if (ready) service();
         if (active) vm_tick(&vm);
+        else if (pending_run == 2 && ((volatile struct usb_endpoint *)&rv003usb_internal_data.eps[0])->count >= FRAME / 8u) {
+            pending_run = 0;
+            active = 1;
+        }
     }
 }

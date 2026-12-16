@@ -91,7 +91,7 @@ typedef enum {
     OP_TONE             = 0x66, /* 1B: ブザー/トーン出力 (pin, freqHz, durationMs) */
     OP_NEO_SET_RGB      = 0x67, /* 1B: WS2812B LED バッファ色設定 (idx, r, g, b) */
     OP_NEO_SHOW         = 0x68, /* 1B: WS2812B 800kHz シリアル送信 (pin, count) */
-    OP_NEO_CLEAR        = 0x69, /* 1B: WS2812B バッファ全消灯 */
+    OP_NEO_CLEAR        = 0x69, /* 1B: WS2812B 全消灯（送信済みピンへゼロ送信） */
     OP_I2C_INIT         = 0x6A, /* 1B: I2C 初期化 (clockKHz: 100 or 400 on PC1/PC2) */
     OP_I2C_WRITE_REG    = 0x6B, /* 1B: I2C 1バイト書込 (addr7, reg, val -> 0:OK, -1:NACK) */
     OP_I2C_READ_REG     = 0x6C, /* 1B: I2C 1バイト読込 (addr7, reg -> 0..255 or -1) */

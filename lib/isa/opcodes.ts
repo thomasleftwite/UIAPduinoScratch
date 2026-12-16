@@ -846,8 +846,8 @@ export const ISA_OPCODES: OpcodeDef[] = [
     sizeBytes: 1,
     stackPop: 0,
     stackPush: 0,
-    summary: 'WS2812B バッファ全消灯',
-    cSemantics: 'memset(neopixel_buf, 0, sizeof(neopixel_buf));',
+    summary: 'WS2812B 全消灯（送信済みピンへゼロ送信）',
+    cSemantics: 'hal_neo_clear();',
   },
   {
     code: 0x6A,
