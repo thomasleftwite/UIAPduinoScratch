@@ -27,7 +27,12 @@ Windows版ChromeとUIAPduino CH32V003で、通常モードから最大4,096 B（
 ### ファームウェアをフラッシュする
 
 1. [UIAPduinoXcratch_R11.bin](firmware/UIAPduinoXcratch_R11.bin) をダウンロードします。
-2. [UIAPduino拡張付きXcratch](https://xcratch.github.io/editor/?extension=https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を開き、「ファームウェアをフラッシュ」ブロックをクリックします。
+2. [Xcratchエディター](https://xcratch.github.io/editor/)を開きます。左側の「拡張機能を追加」を選び、次のR11固定版URLを入力して拡張機能を追加します。追加したUIAPduinoカテゴリの「ファームウェアをフラッシュ」ブロックをクリックします。
+
+   ```text
+   https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@f0d1cffd709a485190edc6115a0c56f53c7bce11/xcratch/uiapduino-scratch.mjs
+   ```
+
 3. UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBをつなぎ、接続したらボタンを離します。
 4. 画面の案内に従って `UIAPduinoXcratch_R11.bin` を選び、「フラッシュ」を押して機器一覧の「32V003」を選びます。
 5. 「WebHID 12288 B 照合一致・起動命令送信済み」を確認します。Firmwareの先頭12 KBを対象とし、ユーザーコード領域と専用USBブートローダーは保持されます。
