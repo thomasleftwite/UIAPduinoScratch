@@ -1,5 +1,7 @@
 # UIAPduinoScratch
 
+[機能追加の開発計画・R12の再開手順](docs/R12.md) — 設計検証中。以下の利用手順と配布物はR11用です。
+
 [R11の開発経緯と実機検証](docs/R11.md) · [通常モード転送の復旧仕様](docs/R11_WebHID_Recovery.md) · [R10の実機試験とサンプル](docs/R10.md) · [R01〜R09の検証結果](docs/verification-r01-r09.md)
 
 ブラウザベースのビジュアルプログラミング環境 **Xcratch** 上でユーザーが自由に組み合わせた Scratch 3.0 / Blockly ブロックを、汎用スタックマシン命令セット（**UAPS-ISA v1.0**）へ AST トランスパイルし、超小型 RISC-V マイコン **UIAPduino（WCH CH32V003F4U6: Flash 16KB / SRAM 2KB）** へ直接書き込んで自律実行させる統合開発環境です。
