@@ -163,23 +163,34 @@ async function exchange(device, bytes, delay = 0) {
 
 const BUZZER_FEATURE = 1;
 const BUZZER_REQUIRED = 2;
+const SERVO_FEATURE = 2;
+const SERVO_REQUIRED = 4;
+const SERVO_US_FEATURE = 4;
+const SERVO_US_REQUIRED = 8;
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BUZZER_NOTES = ['_*', ...Array.from({length:61}, (_, index) =>
     NOTE_NAMES[index % 12] + (2 + Math.floor(index / 12)))];
 
 function userCapacity(layout, release, required) {
-    if (required && release < 13) throw new Error('Buzzer PlayにはR13以降が必要です');
+    if ((required & (SERVO_REQUIRED | SERVO_US_REQUIRED)) && release < 14) throw new Error('ServoにはR14以降が必要です');
+    if ((required & BUZZER_REQUIRED) && release < 13) throw new Error('Buzzer PlayにはR13以降が必要です');
     if (release === 11) {
         if (layout.some(Boolean)) throw new Error('R11の配置情報が不正です');
         return USER_FLASH_BYTES;
     }
+    const expectedFeatures = release >= 14 ? BUZZER_FEATURE | SERVO_FEATURE
+        : release >= 13 ? BUZZER_FEATURE : 0;
+    const knownFeatureSet = layout[11] === expectedFeatures ||
+        (release === 14 && layout[11] === (expectedFeatures | SERVO_US_FEATURE));
     const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
     const base = view.getUint32(4, true);
     const bytes = view.getUint16(8, true);
     if (layout[0] !== 1 || layout[1] !== release || layout[2] !== ISA_VERSION ||
         layout[3] !== PAGE_SIZE || base < 0x08003000 || base > 0x08003400 ||
         base % PAGE_SIZE || base + bytes !== 0x08004000 || layout[10] * PAGE_SIZE !== bytes ||
-        layout[11] !== (release === 13 ? BUZZER_FEATURE : 0) || layout.subarray(12).some(Boolean)) throw new Error('R12の配置情報が不正です');
+        !knownFeatureSet || layout.subarray(12).some(Boolean)) throw new Error('Firmwareの配置情報が不正です');
+    if ((required & SERVO_US_REQUIRED) && !(layout[11] & SERVO_US_FEATURE))
+        throw new Error('パルス幅指定に対応するR14へ更新してください');
     return bytes;
 }
 
@@ -189,11 +200,11 @@ async function flashRunningHid(binary, status) {
     const filter = { vendorId: 0x1209, productId: 0xd004, usagePage: 0xff00 };
     const devices = await navigator.hid.requestDevice({filters:[filter]});
     const dev = devices[0];
-    const release = Number(/^UIAPduino UAPS R(11|12|13)$/.exec(dev?.productName || '')?.[1] || 0);
+    const release = Number(/^UIAPduino UAPS R(11|12|13|14)$/.exec(dev?.productName || '')?.[1] || 0);
     const protocol = release >= 12 ? 12 : release;
     if (devices.length !== 1 || dev.opened || dev.vendorId !== filter.vendorId ||
         dev.productId !== filter.productId || !protocol)
-        throw new Error('通常モードの UIAPduino UAPS R11〜R13 を選択してください');
+        throw new Error('通常モードの UIAPduino UAPS R11〜R14 を選択してください');
     let seq = crypto.getRandomValues(new Uint8Array(1))[0];
     async function request(op, page = 0, payload) {
         const frame = new Uint8Array(72);
@@ -242,7 +253,7 @@ async function flashRunningHid(binary, status) {
     await bounded(dev.open(),'WebHID接続');
     try {
         const layout = await request(1, protocol === 12 ? 1 : 0);
-        const capacity = userCapacity(layout, release, Boolean(binary[5] & BUZZER_REQUIRED));
+        const capacity = userCapacity(layout, release, binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED));
         if (binary.length > capacity) {
             throw new Error('容量超過。必要 ' + binary.length + ' B、使用可能 ' + capacity +
                 ' B、超過 ' + (binary.length - capacity) + ' B');
@@ -270,7 +281,9 @@ const R11_SHA256 = '735b48c75c42553d86384f3f9387d5404a7a42b0954a35f8bbe559e1e1ab
 
 const R12_SHA256 = '4178ab8fe80154bff056559442c21d899f483fadf754801ff0b03d226e08da9f';
 const R13_SHA256 = '8c02ce404e55e1507b710c94e23b56974e370c5d108d43ced6935c8139387b9a';
+const R14_SHA256 = '7eafef20dd73f2567bcf77f2937e437bc437f355310073a30daba586f0991482';
 const firmwareImages = [
+    {bytes: 12288, sha256: R14_SHA256},
     {bytes: 12288, sha256: R13_SHA256},
     {bytes: 12288, sha256: R11_SHA256},
     {bytes: 12288, sha256: R12_SHA256},
@@ -286,7 +299,7 @@ async function installFirmwareImage(status) {
         const steps = document.createElement('ol');
         for (const instruction of [
             'UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBを接続し、ボタンを離します。',
-            'ファームウェアファイル UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択します。',
+            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、またはR14のファイル を選択します。',
             '「フラッシュ」を押し、機器一覧から「32V003」を選んで接続します。',
             '照合と起動の結果が表示されるまで、USBケーブルを抜かないでください。',
         ]) {
@@ -305,7 +318,7 @@ async function installFirmwareImage(status) {
         close.textContent = '中止';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = 'UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択してください。';
+        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、またはR14のファイル を選択してください。';
         dialog.append(heading, steps, file, start, close, message);
         document.body.append(dialog);
 
@@ -327,7 +340,7 @@ async function installFirmwareImage(status) {
             image = undefined;
             const chosen = file.files[0];
             if (!chosen) {
-                message.textContent = 'UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択してください。';
+                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、またはR14のファイル を選択してください。';
                 return;
             }
             message.textContent = 'ファイルを確認中…';
@@ -447,7 +460,7 @@ async function flashBootHid(binary, status, expectedBytes) {
 }
 
 async function flashUserSerial(binary, status) {
-    if (binary[5] & BUZZER_REQUIRED) throw new Error('Buzzer Playは通常WebHIDで書き込んでください');
+    if (binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED)) throw new Error('Buzzer PlayとServoは通常WebHIDで書き込んでください');
     if (!navigator.serial) throw new Error('WebSerial非対応です');
     const port = await navigator.serial.requestPort();
     await port.open({baudRate: 115200});
@@ -656,6 +669,16 @@ export function createDefaultUapsRegistry() {
         ctx.emitPushInt(1);
         ctx.emitU8(0x48);
         ctx.emitU8(0x66);
+    }).registerStatement('uiapduino_servo', (b, ctx) => {
+        ctx.requireServo();
+        ctx.compileInputValue(b, 'PIN', 5);
+        ctx.compileInputValue(b, 'ANGLE', 90);
+        ctx.emitU8(0x6e);
+    }).registerStatement('uiapduino_servoPulse', (b, ctx) => {
+        ctx.requireServoPulse();
+        ctx.compileInputValue(b, 'PIN', 5);
+        ctx.compileInputValue(b, 'PULSE', 1500);
+        ctx.emitU8(0x6f);
     }).registerStatement('uiapduino_neoSetRgb', (b, ctx) => {
         ctx.compileInputValue(b, 'INDEX', 0);
         ctx.compileInputValue(b, 'R', 255);
@@ -812,7 +835,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     const topHats = Object.values(blocks).filter((b) => (!b.parent || b.topLevel) && registry.hats.has(b.opcode));
     if (topHats.length > MAX_TASKS) throw new Error("開始ブロックは4個までです");
     const tasks = [];
-    let requiresBuzzer = false;
+    let requiredFeatures = 0;
 
     for (const hat of topHats.slice(0, MAX_TASKS)) {
         const code = [];
@@ -846,7 +869,9 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
                 code.push(op & 0xff, rel & 0xff, (rel >> 8) & 0xff);
             },
             currentOffset: () => code.length,
-            requireBuzzer: () => { requiresBuzzer = true; },
+            requireBuzzer: () => { requiredFeatures |= BUZZER_REQUIRED; },
+            requireServo: () => { requiredFeatures |= SERVO_REQUIRED; },
+            requireServoPulse: () => { requiredFeatures |= SERVO_US_REQUIRED; },
             getNote: b => {
                 const ref = b.inputs?.NOTE;
                 const shadow = blocks[ref?.block ?? ref?.shadow];
@@ -926,7 +951,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     bin.fill(0xff);
     bin.set(MAGIC, 0);
     bin[4] = ISA_VERSION;
-    bin[5] = 0x01 | (requiresBuzzer ? BUZZER_REQUIRED : 0);
+    bin[5] = 0x01 | requiredFeatures;
     bin[6] = rawSize & 0xff;
     bin[7] = (rawSize >> 8) & 0xff;
     bin[10] = tasks.length;
@@ -1110,6 +1135,25 @@ export class UIAPduinoScratchExtension {
                         PIN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5 },
                         NOTE: { type: Scratch.ArgumentType.STRING, menu: 'buzzerNote', defaultValue: 'A4' },
                         DURATION: { type: Scratch.ArgumentType.NUMBER, defaultValue: 200 },
+                    },
+                },
+                {
+                    opcode: 'servo',
+                    hideFromPalette: true,
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Servo ピン [PIN] を [ANGLE] 度にする',
+                    arguments: {
+                        PIN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5 },
+                        ANGLE: { type: Scratch.ArgumentType.NUMBER, defaultValue: 90 },
+                    },
+                },
+                {
+                    opcode: 'servoPulse',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Servo ピン [PIN] のパルス幅を [PULSE] µs にする',
+                    arguments: {
+                        PIN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5 },
+                        PULSE: { type: Scratch.ArgumentType.NUMBER, defaultValue: 1500 },
                     },
                 },
                 {
@@ -1307,6 +1351,8 @@ export class UIAPduinoScratchExtension {
     pwmWrite() {}
     tone() {}
     buzzerPlay() {}
+    servo() {}
+    servoPulse() {}
     neoSetRgb() {}
     neoShow() {}
     neoClear() {}

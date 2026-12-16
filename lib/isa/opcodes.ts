@@ -894,6 +894,30 @@ export const ISA_OPCODES: OpcodeDef[] = [
     cSemantics: 'v = pop(); hal_uart_print_int(v);',
   },
 
+  {
+    code: 0x6e,
+    mnemonic: 'SERVO',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'サーボの角度を設定 (R14)',
+    cSemantics: 'degrees = pop(); pin = pop(); hal_servo(pin, degrees);',
+  },
+
+  {
+    code: 0x6f,
+    mnemonic: 'SERVO_US',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'サーボのパルス幅を500～2,500 µsに制限して設定 (R14)',
+    cSemantics: 'pulse_us = pop(); pin = pop(); hal_servo_us(pin, pulse_us);',
+  },
+
   // 0xE0: Future Syscall Extension
   {
     code: 0xE0,

@@ -104,6 +104,8 @@ typedef enum {
     OP_I2C_WRITE_REG    = 0x6B, /* 1B: I2C 1バイト書込 (addr7, reg, val -> 0:OK, -1:NACK) */
     OP_I2C_READ_REG     = 0x6C, /* 1B: I2C 1バイト読込 (addr7, reg -> 0..255 or -1) */
     OP_UART_PRINT_INT   = 0x6D, /* 1B: デバッグシリアルへ整数値を送信 */
+    OP_SERVO            = 0x6E, /* 1B: Servo位置 (pin, degrees) */
+    OP_SERVO_US         = 0x6F, /* 1B: Servoパルス幅 (pin, pulseUs) */
     OP_SYSCALL          = 0xE0, /* 2B: 将来拡張用システムコールフック (HID / OLED / KV 等) */
 } uaps_opcode_t;
 
