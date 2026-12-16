@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import Ext from '../xcratch/uiapduino-scratch.mjs';
 
+const extensionSource = readFileSync('xcratch/uiapduino-scratch.mjs', 'utf8');
+const {flashBootHid, flashRunningHid} = await import('data:text/javascript;base64,' +
+    Buffer.from(extensionSource + '\nexport {flashBootHid, flashRunningHid};').toString('base64'));
+
 function screenshotBlocks() {
     const blocks = {};
     function block(id, opcode, inputs = {}, next = null) {
@@ -52,9 +56,9 @@ const make = () => new Ext({targets:[{blocks:{_blocks:{
     ]))
 }}}]});
 
-function fakeHid(fault, firmware=false) {
+function fakeHid(fault, firmware=false, length=12288) {
     const base = firmware?0x08000000:0x08003000;
-    const flash = new Uint8Array(firmware?12288:4096);
+    const flash = new Uint8Array(firmware?length:4096);
     let reply, page, locked = true;
     return {
         vendorId:0x1209, productId:0xb803, flash, boots:0, writes:[], closed:false,
@@ -99,40 +103,41 @@ function fakeHid(fault, firmware=false) {
     };
 }
 
-for (const [code, label] of [[0x81,'ブートローダー待機要求'],[0x13,'書込 0x8003040'],[0x37,'照合一致・起動要求']]) {
+for (const [code, label] of [[0x81,'ブートローダー待機要求'],[0x13,'書込 0x8002fc0'],[0x37,'照合一致・起動要求']]) {
     test('stage for rejected HID send: '+label, async () => {
-        const ext=make(), dev=fakeHid();
+        const dev=fakeHid(undefined,true);
+        const binary=new Uint8Array(12288).fill(42);
         const send=dev.sendFeatureReport.bind(dev);
         dev.sendFeatureReport=async(id,data)=>{
             if(data[3]===code)throw new DOMException('Failed to write the feature report.', 'NotAllowedError');
             return send(id,data);
         };
         navigator.hid={requestDevice:async()=>[dev]};
-        await ext.flashWorkspaceUsb();
-        assert.ok(ext.flashStatus().includes(label), ext.flashStatus());
-        assert.match(ext.flashStatus(),/Failed to write the feature report/);
+        await assert.rejects(flashBootHid(binary,()=>{},12288),error=>
+            error.message.includes(label) && error.message.includes('Failed to write the feature report'));
         assert.equal(dev.boots,0);
-        assert.equal(dev.writes.length,code===0x37?2:0);
+        assert.equal(dev.writes.length,code===0x37?192:0);
         assert.ok(dev.closed);
     });
 }
 
 for(const mode of ['full','strip','corrupt','erase','short','timeout','cancel','wrong']){
     test('WebHID '+mode,async()=>{
-        const ext=make(),dev=fakeHid(mode);
+        const dev=fakeHid(mode,true);
+        const binary=new Uint8Array(12288).fill(42);
         if(mode==='wrong')dev.productId=0xb003;
         navigator.hid={requestDevice:async({filters})=>{
             assert.deepEqual(filters,[{vendorId:0x1209,productId:0xb803}]);
             return mode==='cancel'?[]:[dev];
         }};
-        await ext.flashWorkspaceUsb();
+        const result=flashBootHid(binary,()=>{},12288);
         if(['full','strip'].includes(mode)){
-            assert.match(ext.flashStatus(),/照合一致/);
-            assert.deepEqual(dev.writes,[64,0]);
-            assert.deepEqual(dev.flash.slice(0,128),ext.compileWorkspace().binary);
+            assert.match(await result,/照合一致/);
+            assert.equal(dev.writes.length,192);
+            assert.deepEqual(dev.flash,binary);
             assert.equal(dev.boots,1);
         } else {
-            assert.match(ext.flashStatus(),/書込中止/);
+            await assert.rejects(result);
             assert.equal(dev.boots,0);
             if(mode!=='corrupt')assert.equal(dev.writes.length,0);
         }
@@ -292,14 +297,17 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash']){
-    test('R11 firmware '+fault,async()=>{
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install']){
+    test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const sample=process.env.UAPS_R11_BIN ? readFileSync(process.env.UAPS_R11_BIN) : Buffer.alloc(12288,0x42);
+        const release=fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const path=process.env['UAPS_'+release+'_BIN'];
+        const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
-        if(process.env.UAPS_R11_BIN)assert.ok(src.includes(sha));
-        const fixture=src.replace(/const R11_SHA256 = '[a-f0-9]+'/, "const R11_SHA256 = '"+sha+"'");
-        const {installR11}=await import('data:text/javascript;base64,'+Buffer.from(fixture+'\nexport {installR11};').toString('base64'));
+        if(path)assert.ok(src.includes(sha));
+        const fixture=src.replace(new RegExp("const "+release+"_SHA256 = '[a-f0-9]+'"),
+            "const "+release+"_SHA256 = '"+sha+"'");
+        const {installFirmwareImage}=await import('data:text/javascript;base64,'+Buffer.from(fixture+'\nexport {installFirmwareImage};').toString('base64'));
         const dev=fakeHid(fault,true);
         if(fault==='alreadyInstalled')dev.flash.set(sample);
         let files,button,cancel,note,heading,steps,calls=0;
@@ -313,7 +321,7 @@ for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHas
             setAttribute(){},showModal(){},remove(){},focus(){}
         })};
         try {
-            const result=installR11(()=>{});
+            const result=installFirmwareImage(()=>{});
             assert.equal(heading.textContent,'ファームウェアをフラッシュ');
             assert.match(steps.children[0].textContent,/リセットボタン.*USB.*ボタンを離/);
             assert.match(steps.children[1].textContent,/UIAPduinoXcratch_R11\.bin/);
@@ -361,3 +369,119 @@ test('R11 palette shows the guided installer and normal WebHID transfer',()=>{
         assert.equal(typeof make()[opcode],'function');
     }
 });
+
+for (const [size, bytes, invalid] of [[4096,4096,false],[3072,3072,false],
+    [3072,3136,false],[3072,64,true]]) {
+    test('R12 WebHID layout ' + [size,bytes,invalid].join('/'), async () => {
+        const image=new Uint8Array(bytes).fill(71);
+        image[5]=1;
+        const ops=[];
+        let response;
+        const device={
+            vendorId:0x1209, productId:0xd004, productName:'UIAPduino UAPS R12',
+            async open(){this.opened=true;},
+            async close(){this.opened=false;},
+            async sendFeatureReport(id,frame){
+                const op=frame[2], page=frame[4];
+                ops.push(op);
+                assert.equal(frame[1],12);
+                response=new Uint8Array(72);
+                response.set(frame.subarray(0,5));
+                response[2]|=128;
+                const view=new DataView(response.buffer);
+                if(op===1){
+                    assert.equal(page,1);
+                    response.set([1,12,1,64],6);
+                    view.setUint32(10,0x08004000-size,true);
+                    view.setUint16(14,size,true);
+                    response[16]=size/64+(invalid?1:0);
+                }
+                if(op===2)assert.equal(page,bytes/64);
+                if(op===3)assert.deepEqual(frame.slice(6,70),image.slice(page*64,(page+1)*64));
+                if(op===4)response.set(image.subarray(page*64,(page+1)*64),6);
+                view.setUint16(70,crc(response),true);
+            },
+            async receiveFeatureReport(){return new DataView(response.buffer);}
+        };
+        navigator.hid={requestDevice:async()=>[device]};
+        const result=flashRunningHid(image,()=>{});
+        if(invalid || bytes>size){
+            await assert.rejects(result,invalid?/配置情報が不正/:/容量超過.*3136 B.*3072 B/);
+            assert.deepEqual(ops,[1]);
+        } else {
+            assert.match(await result,/照合一致/);
+            assert.equal(ops.filter(op=>op===3).length,bytes/64);
+            assert.equal(ops.at(-1),5);
+        }
+        assert.equal(device.opened,false);
+    });
+}
+
+test('legacy WebHID opcode uses the normal-mode selector',async()=>{
+    const ext=make();
+    let filter;
+    navigator.hid={requestDevice:async({filters})=>{filter=filters[0];return [];}};
+    await ext.flashWorkspaceUsb();
+    assert.equal(filter.productId,0xd004);
+});
+
+test('Buzzer Play menu and compiled note frequencies', () => {
+    const ext=make();
+    const notes=ext.getInfo().menus.buzzerNote;
+    assert.equal(notes.acceptReporters,false);
+    assert.equal(notes.items.length,62);
+    assert.equal(notes.items[0].value,'_*');
+    assert.equal(notes.items.at(-1).value,'C7');
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    for(const [note,expected] of [
+        ['C2',[0x12,5,0x12,65,0x13,200,0,0x11,0x48,0x66]],
+        ['A4',[0x12,5,0x13,184,1,0x13,200,0,0x11,0x48,0x66]],
+        ['C7',[0x12,5,0x13,45,8,0x13,200,0,0x11,0x48,0x66]],
+        ['_*',[0x13,200,0,0x03]],
+    ]){
+        blocks.a={id:'a',opcode:'uiapduino_buzzerPlay',inputs:{NOTE:{block:'menu'}}};
+        blocks.menu={id:'menu',opcode:'uiapduino_menu_buzzerNote',fields:{buzzerNote:{value:note}}};
+        const {binary}=ext.compileWorkspace();
+        assert.equal(binary[5],3);
+        assert.deepEqual([...binary.slice(32,32+expected.length)],expected);
+        // Non-reporter choices are saved directly on the parent block.
+        blocks.a.fields={NOTE:{value:note}};
+        blocks.menu.fields.buzzerNote.value=note==='_*'?'C7':'_*';
+        assert.deepEqual(ext.compileWorkspace().binary,binary);
+        delete blocks.a.inputs.NOTE;
+        assert.deepEqual(ext.compileWorkspace().binary,binary);
+    }
+    blocks.a.fields.NOTE.value='Z9';
+    assert.throws(()=>ext.compileWorkspace(),/音名/);
+});
+
+for (const release of [11,12,13]) {
+    test('Play transfer capability R' + release,async()=>{
+        const bin=new Uint8Array(64); bin[5]=3;
+        const protocol=release===11?11:12;
+        const ops=[];
+        let response;
+        navigator.hid={requestDevice:async()=>[{
+            vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS R'+release,
+            async open(){},async close(){},
+            async sendFeatureReport(_,req){
+                ops.push(req[2]);
+                assert.equal(req[1],protocol);
+                response=new Uint8Array(72);
+                response.set(req.slice(0,5));response[2]|=128;
+                if(req[2]===1 && release!==11)
+                    response.set([1,release,1,64,0,48,0,8,0,16,64,release===13?1:0],6);
+                if(req[2]===4)response.set(bin,6);
+                new DataView(response.buffer).setUint16(70,crc(response),true);
+            },
+            async receiveFeatureReport(){return new DataView(response.buffer);}
+        }]};
+        if(release<13){
+            await assert.rejects(flashRunningHid(bin,()=>{}),/R13以降/);
+            assert.deepEqual(ops,[1]);
+        }else{
+            assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);
+            assert.deepEqual(ops,[1,2,3,4,5]);
+        }
+    });
+}

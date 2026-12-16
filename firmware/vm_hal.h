@@ -23,6 +23,10 @@ int32_t  hal_analog_read(int32_t pin);
 void     hal_pwm_write(int32_t pin, int32_t duty);
 void     hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms);
 
+#ifdef UAPS_BUZZER
+void     hal_tone_poll(uint32_t now);
+void     hal_tone_stop_all(void);
+#endif
 void     hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b);
 void     hal_neo_show(int32_t pin, int32_t count);
 void     hal_neo_clear(void);

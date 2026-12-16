@@ -1,8 +1,17 @@
-/* UAPS R11. EP0 feature request/response, no report ID, one outstanding request. */
+/* UAPS. EP0 feature request/response, no report ID, one outstanding request. */
 #include "ch32fun.h"
 #include "rv003usb.h"
 #include "flash_proto.h"
 #include "vm_hal.h"
+
+#ifndef UAPS_RELEASE
+#define UAPS_RELEASE 11
+#endif
+#if UAPS_RELEASE >= 12
+#define UAPS_PROTOCOL 12
+#else
+#define UAPS_PROTOCOL 11
+#endif
 
 enum { HELLO=1, BEGIN, WRITE, READ, RUN, FRAME=72 };
 static uint8_t rx[FRAME], tx[FRAME];
@@ -72,11 +81,33 @@ static uint8_t start_vm(void) {
 static int process(void) {
     uint8_t page = rx[4];
     if (rx[2] == HELLO) {
+#if UAPS_PROTOCOL == 12
+        if (page > 1) return 8;
+        if (boot_window && page == 1) boot_window = 2;
+        const uint32_t base = UAPS_USER_FLASH_BASE;
+        const uint16_t size = UAPS_USER_FLASH_SIZE;
+        static const uint8_t layout[] = {
+            1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
+            (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
+            (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
+#ifdef UAPS_BUZZER
+            1
+#else
+            0
+#endif
+        };
+        for (unsigned i = 0; i < sizeof(layout); i++) tx[6 + i] = layout[i];
+#else
         if (boot_window) boot_window = 2;
+#endif
         return 0;
     }
-    if (rx[2] == BEGIN && page && page <= 64) {
+    if (rx[2] == BEGIN) {
+        if (!page || page > UAPS_USER_PAGE_COUNT) return 8;
         boot_window = active = pages = 0;
+#ifdef UAPS_BUZZER
+        hal_tone_stop_all();
+#endif
         if (write_boot_record(0)) return 7;
         pages = remaining = page;
         verified = 0;
@@ -118,7 +149,7 @@ static int process(void) {
 static void service(void) {
     asm volatile("" ::: "memory");
     tx[0]=0;
-    if (rx[0]==85 && rx[1]==11 && vm_crc16_ccitt(rx,70)==(rx[70]|(rx[71]<<8))) {
+    if (rx[0]==85 && rx[1]==UAPS_PROTOCOL && vm_crc16_ccitt(rx,70)==(rx[70]|(rx[71]<<8))) {
         for (int i=0;i<70;i++) tx[i] = i<5 ? rx[i] : 0;
         tx[2] |= 128;
         pending_run = 0;
@@ -157,8 +188,13 @@ int main(void) {
     if (boot_window == 1 && valid_boot_record()) active = start_vm();
     boot_window = 0;
     for (;;) {
-        (void)hal_millis();
+        const uint32_t now = hal_millis();
         if (ready) service();
+#ifdef UAPS_BUZZER
+        hal_tone_poll(now);
+#else
+        (void)now;
+#endif
         if (active) vm_tick(&vm);
         else if (pending_run == 2 && ((volatile struct usb_endpoint *)&rv003usb_internal_data.eps[0])->count >= FRAME / 8u) {
             pending_run = 0;

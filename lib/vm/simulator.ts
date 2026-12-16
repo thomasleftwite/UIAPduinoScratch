@@ -727,7 +727,13 @@ export class UapsVmSimulator {
           const dur = this.pop(t); const freq = this.pop(t); const pin = this.pop(t);
           if (dur === null || freq === null || pin === null) return;
           this.uartLog = [...this.uartLog.slice(-19), `[TONE] pin=${pin} ${freq}Hz ${dur}ms`];
-          t.pc += 1; break;
+          t.pc += 1;
+          if (dur > 0) {
+            t.waitUntil = this.uptimeMs + dur;
+            t.state = 'WAIT_MS';
+            return;
+          }
+          break;
         }
         case 0x67: { // NEO_SET_RGB
           const b = this.pop(t); const g = this.pop(t); const r = this.pop(t); const idx = this.pop(t);

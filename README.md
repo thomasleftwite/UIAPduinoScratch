@@ -1,6 +1,14 @@
 # UIAPduinoScratch
 
-[機能追加の開発計画・R12の再開手順](docs/R12.md) — 設計検証中。以下の利用手順と配布物はR11用です。
+[R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
+
+## R13 Buzzerを使う
+
+1. [R13 Firmware](firmware/UIAPduinoXcratch_R13.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で、拡張URLに `https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs` を指定します。
+2. UIAPduinoのUSBを一度抜き、リセットボタンを押したまま接続してから離します。「ファームウェアをフラッシュ」でR13のファイルを選び、「フラッシュ」を押して「32V003」を選択します。12,288 Bの照合一致を確認します。
+3. 通常モードの「UIAPduino UAPS R13」に「ブロックコードを書込み（WebHID）」で転送します。[D5 Buzzerの試験用SB3](examples/R13_Buzzer_D5.sb3)はスペースキーで転送できます。
+
+R12の[配布バイナリ](firmware/UIAPduinoXcratch_R12.bin)とR11の利用手順も参照できます。
 
 [R11の開発経緯と実機検証](docs/R11.md) · [通常モード転送の復旧仕様](docs/R11_WebHID_Recovery.md) · [R10の実機試験とサンプル](docs/R10.md) · [R01〜R09の検証結果](docs/verification-r01-r09.md)
 

@@ -13,12 +13,10 @@ const ISA_VERSION = 0x01;
 const HEADER_SIZE = 32;
 const PAGE_SIZE = 64;
 const VM_FLASH_BASE = 0x08000800;
-const USER_FLASH_BASE = 0x08003000;
 const USER_FLASH_BYTES = 4096;
 const MAX_TASKS = 4;
 const MAX_GLOBALS = 32;
 const PREBUILT_VM_BIN_BASE64 = '${PREBUILT_VM_BIN_BASE64}';
-const PREBUILT_VM_SIZE = ${PREBUILT_VM_META.sizeBytes};
 
 const EXTENSION_ID = 'uiapduino';
 const ICON_DATA_URI =
@@ -152,32 +150,12 @@ const B003_WORD_WRITE_BLOB = [
     0x2e, 0x96, 0x21, 0x07, 0x14, 0x43, 0x94, 0xc1, 0x91, 0x05, 0x11, 0x07,
     0xe3, 0xcc, 0xc5, 0xfe, 0x93, 0x06, 0xf0, 0xff, 0x14, 0xc1, 0x82, 0x80,
 ];
-const B003_ERASE_BLOCK_BLOB = [
-    0x13, 0x07, 0x85, 0x03, 0x0c, 0x43, 0x5c, 0x43, 0x83, 0x12, 0x87, 0x00,
-    0x03, 0x16, 0xa7, 0x00, 0x2e, 0x96, 0xb7, 0x06, 0x02, 0x00, 0xd4, 0xc3,
-    0x93, 0x86, 0x06, 0x04, 0x8c, 0xc7, 0xd4, 0xc3, 0x98, 0x43, 0x05, 0x8b,
-    0x75, 0xff, 0x96, 0x95, 0xe3, 0xca, 0xc5, 0xfe, 0xfd, 0x56, 0x14, 0xc1,
-    0x01, 0x00, 0x82, 0x80,
-];
 const B003_WRITE64_FLASH_BLOB = [
     0x13, 0x07, 0x45, 0x03, 0x0c, 0x43, 0x13, 0x86, 0x05, 0x04, 0x5c, 0x43,
     0x8c, 0xc7, 0x14, 0x47, 0x94, 0xc1, 0xb7, 0x06, 0x05, 0x00, 0xd4, 0xc3,
     0x94, 0x41, 0x91, 0x05, 0x11, 0x07, 0xe3, 0xc8, 0xc5, 0xfe, 0xc1, 0x66,
     0x93, 0x86, 0x06, 0x04, 0xd4, 0xc3, 0xfd, 0x56, 0x14, 0xc1, 0x82, 0x80,
 ];
-const B003_RUN_APP_BLOB = [
-    0xb7, 0xf5, 0xff, 0x1f, 0x93, 0x87, 0xc5, 0x77, 0x03, 0xa7, 0x07, 0x00,
-    0x13, 0x57, 0x07, 0x01, 0x83, 0x96, 0x07, 0x00, 0x93, 0xc7, 0xc6, 0x77,
-    0x63, 0x16, 0xf7, 0x00, 0x33, 0x87, 0xb6, 0x00, 0x67, 0x00, 0x07, 0x00,
-    0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0x87, 0x02, 0x37, 0x07, 0x67, 0x45,
-    0x13, 0x07, 0x37, 0x12, 0x23, 0xa0, 0xe7, 0x00, 0xb7, 0x27, 0x02, 0x40,
-    0x93, 0x87, 0x87, 0x02, 0x37, 0x97, 0xef, 0xcd, 0x13, 0x07, 0xb7, 0x9a,
-    0x23, 0xa0, 0xe7, 0x00, 0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0xc7, 0x00,
-    0x23, 0xa0, 0x07, 0x00, 0xb7, 0x27, 0x02, 0x40, 0x93, 0x87, 0x07, 0x01,
-    0x13, 0x07, 0x00, 0x08, 0x23, 0xa0, 0xe7, 0x00, 0xb7, 0xf7, 0x00, 0xe0,
-    0x93, 0x87, 0x07, 0xd1, 0x37, 0x07, 0x00, 0x80, 0x23, 0xa0, 0xe7, 0x00,
-];
-
 function putU32Le(buf, off, val) {
     buf[off] = val & 0xff;
     buf[off + 1] = (val >>> 8) & 0xff;
@@ -186,7 +164,7 @@ function putU32Le(buf, off, val) {
 }
 
 // R09. UIAPduino minichlink 2982dfd, pgm-b003fun.c (MIT).
-// Offsets include the feature report ID. R11 installation and bytecode writes have separate fixed ranges.
+// Offsets include the feature report ID. Raw Flash writes are for firmware installation.
 const READ_WORDS = [
     0x23,0xa0,0x05,0x00,0x13,0x07,0x45,0x03,0x0c,0x43,0x50,0x43,
     0x2e,0x96,0x21,0x07,0x94,0x41,0x14,0xc3,0x91,0x05,0x11,0x07,
@@ -238,25 +216,49 @@ async function exchange(device, bytes, delay = 0) {
     throw new Error('HID応答不一致。フラッシュモードを確認してください');
 }
 
-// R11 application HID. No address or bootloader commands in this protocol.
+const BUZZER_FEATURE = 1;
+const BUZZER_REQUIRED = 2;
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const BUZZER_NOTES = ['_*', ...Array.from({length:61}, (_, index) =>
+    NOTE_NAMES[index % 12] + (2 + Math.floor(index / 12)))];
+
+function userCapacity(layout, release, required) {
+    if (required && release < 13) throw new Error('Buzzer PlayにはR13以降が必要です');
+    if (release === 11) {
+        if (layout.some(Boolean)) throw new Error('R11の配置情報が不正です');
+        return USER_FLASH_BYTES;
+    }
+    const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
+    const base = view.getUint32(4, true);
+    const bytes = view.getUint16(8, true);
+    if (layout[0] !== 1 || layout[1] !== release || layout[2] !== ISA_VERSION ||
+        layout[3] !== PAGE_SIZE || base < 0x08003000 || base > 0x08003400 ||
+        base % PAGE_SIZE || base + bytes !== 0x08004000 || layout[10] * PAGE_SIZE !== bytes ||
+        layout[11] !== (release === 13 ? BUZZER_FEATURE : 0) || layout.subarray(12).some(Boolean)) throw new Error('R12の配置情報が不正です');
+    return bytes;
+}
+
+// Application HID addresses only the pages exposed by the connected firmware.
 async function flashRunningHid(binary, status) {
     if (!navigator.hid) throw new Error('WebHID非対応');
     const filter = { vendorId: 0x1209, productId: 0xd004, usagePage: 0xff00 };
     const devices = await navigator.hid.requestDevice({filters:[filter]});
     const dev = devices[0];
+    const release = Number(/^UIAPduino UAPS R(11|12|13)$/.exec(dev?.productName || '')?.[1] || 0);
+    const protocol = release >= 12 ? 12 : release;
     if (devices.length !== 1 || dev.opened || dev.vendorId !== filter.vendorId ||
-        dev.productId !== filter.productId || dev.productName !== 'UIAPduino UAPS R11')
-        throw new Error('通常モードの UIAPduino UAPS R11 を選択してください');
+        dev.productId !== filter.productId || !protocol)
+        throw new Error('通常モードの UIAPduino UAPS R11〜R13 を選択してください');
     let seq = crypto.getRandomValues(new Uint8Array(1))[0];
     async function request(op, page = 0, payload) {
         const frame = new Uint8Array(72);
-        frame.set([85,11,op,++seq & 255,page]);
+        frame.set([85,protocol,op,++seq & 255,page]);
         if (payload) frame.set(payload,6);
         new DataView(frame.buffer).setUint16(70,crc16Ccitt(frame,0,70),true);
         const phase = ['','接続確認','VM停止','書き込み','読み戻し照合','VM起動'][op] +
             (op === 3 || op === 4 ? ' ページ ' + (page + 1) : '');
         try {
-            await bounded(dev.sendFeatureReport(0,frame),'R11送信');
+            await bounded(dev.sendFeatureReport(0,frame),'WebHID送信');
         } catch (error) {
             throw new Error('[' + phase + '・送信] ' + error.message, {cause: error});
         }
@@ -264,7 +266,7 @@ async function flashRunningHid(binary, status) {
         for (let n=0;n<30;n++) {
             let view;
             try {
-                view = await bounded(dev.receiveFeatureReport(0),'R11受信');
+                view = await bounded(dev.receiveFeatureReport(0),'WebHID受信');
                 receiveFailures = 0;
             } catch (error) {
                 // Retry only the GET. The device may already have executed the SET.
@@ -275,26 +277,31 @@ async function flashRunningHid(binary, status) {
             }
             const data = new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
             const r = data.length===73 && data[0]===0 ? data.subarray(1) : data;
-            if (r.length!==72) throw new Error('R11応答長不正');
-            if (r[0]===85 && r[1]===11 && r[2]===(op|128) && r[3]===frame[3] && r[4]===page) {
-                if (crc16Ccitt(r,0,70)!==(r[70]|r[71]<<8)) throw new Error('R11応答CRC不一致');
+            if (r.length!==72) throw new Error('WebHID応答長不正');
+            if (r[0]===85 && r[1]===protocol && r[2]===(op|128) && r[3]===frame[3] && r[4]===page) {
+                if (crc16Ccitt(r,0,70)!==(r[70]|r[71]<<8)) throw new Error('WebHID応答CRC不一致');
                 if (r[5]) {
                     const flashErrors = ['','範囲外','ロック解除','照合','消去','バッファ準備・転送','プログラム'];
                     const detail = r[5] === 5 && flashErrors[r[6]] ? ' (' + flashErrors[r[6]] + ')' :
                         r[5] === 7 ? ' (更新状態を保存できませんでした)' : '';
-                    throw new Error('[' + phase + '] R11エラー ' + r[5] + detail);
+                    throw new Error('[' + phase + '] R' + protocol + 'エラー ' + r[5] + detail);
                 }
                 return r.slice(6,70);
             }
             await new Promise(resolve=>setTimeout(resolve,10));
         }
-        throw new Error('[' + phase + '・受信] R11応答なし。再接続して再転送してください');
+        throw new Error('[' + phase + '・受信] WebHID応答なし。再接続して再転送してください');
     }
     const count = binary.length/PAGE_SIZE;
     if (!Number.isInteger(count) || count<1 || count>64) throw new Error('転送サイズ不正');
-    await bounded(dev.open(),'R11接続');
+    await bounded(dev.open(),'WebHID接続');
     try {
-        await request(1);
+        const layout = await request(1, protocol === 12 ? 1 : 0);
+        const capacity = userCapacity(layout, release, Boolean(binary[5] & BUZZER_REQUIRED));
+        if (binary.length > capacity) {
+            throw new Error('容量超過。必要 ' + binary.length + ' B、使用可能 ' + capacity +
+                ' B、超過 ' + (binary.length - capacity) + ' B');
+        }
         status('VM一時停止・書込中');
         await request(2,count);
         for (let p=count-1;p>=0;p--) await request(3,p,binary.subarray(p*64,p*64+64));
@@ -316,7 +323,15 @@ async function flashRunningHid(binary, status) {
 
 const R11_SHA256 = '735b48c75c42553d86384f3f9387d5404a7a42b0954a35f8bbe559e1e1ab5f87';
 
-async function installR11(status) {
+const R12_SHA256 = '4178ab8fe80154bff056559442c21d899f483fadf754801ff0b03d226e08da9f';
+const R13_SHA256 = '8c02ce404e55e1507b710c94e23b56974e370c5d108d43ced6935c8139387b9a';
+const firmwareImages = [
+    {bytes: 12288, sha256: R13_SHA256},
+    {bytes: 12288, sha256: R11_SHA256},
+    {bytes: 12288, sha256: R12_SHA256},
+];
+
+async function installFirmwareImage(status) {
     // The Flash button provides user activation for the WebHID chooser.
     return new Promise((resolve, reject) => {
         const dialog = document.createElement('dialog');
@@ -326,7 +341,7 @@ async function installR11(status) {
         const steps = document.createElement('ol');
         for (const instruction of [
             'UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBを接続し、ボタンを離します。',
-            'ファームウェアファイル UIAPduinoXcratch_R11.bin を選択します。',
+            'ファームウェアファイル UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択します。',
             '「フラッシュ」を押し、機器一覧から「32V003」を選んで接続します。',
             '照合と起動の結果が表示されるまで、USBケーブルを抜かないでください。',
         ]) {
@@ -345,7 +360,7 @@ async function installR11(status) {
         close.textContent = '中止';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = 'UIAPduinoXcratch_R11.bin を選択してください。';
+        message.textContent = 'UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択してください。';
         dialog.append(heading, steps, file, start, close, message);
         document.body.append(dialog);
 
@@ -367,18 +382,19 @@ async function installR11(status) {
             image = undefined;
             const chosen = file.files[0];
             if (!chosen) {
-                message.textContent = 'UIAPduinoXcratch_R11.bin を選択してください。';
+                message.textContent = 'UIAPduinoXcratch_R11.bin、UIAPduinoXcratch_R12.bin または UIAPduinoXcratch_R13.bin を選択してください。';
                 return;
             }
             message.textContent = 'ファイルを確認中…';
             try {
-                if (chosen.size !== 12288) throw new Error('12 KBの UIAPduinoXcratch_R11.bin を選択してください。');
+                if (!firmwareImages.some(entry => entry.bytes === chosen.size)) throw new Error('対応する12 KBのFirmwareを選択してください。');
                 const buffer = await chosen.arrayBuffer();
                 const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
                 const hash = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
-                if (hash !== R11_SHA256) throw new Error('SHA-256不一致。対応する UIAPduinoXcratch_R11.bin を選択してください。');
+                const approved = firmwareImages.find(entry => entry.bytes === chosen.size && entry.sha256 === hash);
+                if (!approved) throw new Error('SHA-256不一致。対応するFirmwareを選択してください。');
                 if (finished || chosen !== file.files[0]) return;
-                image = new Uint8Array(buffer);
+                image = {binary: new Uint8Array(buffer), bytes: approved.bytes};
                 message.textContent = 'ファイル確認済み。「フラッシュ」を押してください。';
                 start.disabled = false;
             } catch (error) {
@@ -391,10 +407,10 @@ async function installR11(status) {
             start.disabled = file.disabled = close.disabled = true;
             message.textContent = '機器一覧から「32V003」を選んでください。';
             try {
-                const result = await flashBootHid(image, progress => {
+                const result = await flashBootHid(image.binary, progress => {
                     message.textContent = progress;
                     status(progress);
-                }, true);
+                }, image.bytes);
                 message.textContent = result;
                 resolve(result);
             } catch (error) {
@@ -413,14 +429,10 @@ async function installR11(status) {
     });
 }
 
-function flashUserHid(binary, status) {
-    return flashBootHid(binary,status,false);
-}
-
-async function flashBootHid(binary, status, firmware) {
-    const base = firmware ? 0x08000000 : USER_FLASH_BASE;
-    if (!binary.length || binary.length % PAGE_SIZE ||
-        (firmware ? binary.length !== 12288 : binary.length > USER_FLASH_BYTES))
+async function flashBootHid(binary, status, expectedBytes) {
+    const base = 0x08000000;
+    if (binary.length !== expectedBytes || binary.length < 12288 ||
+        binary.length > 13312 || binary.length % PAGE_SIZE)
         throw new Error('書込範囲が不正です');
     if (!navigator.hid) throw new Error('WebHID対応のChromeまたはEdgeを使用してください');
     const filter = { vendorId: 0x1209, productId: 0xb803 };
@@ -444,10 +456,7 @@ async function flashBootHid(binary, status, firmware) {
         status('接続確認中');
         await exchange(dev, command(B003_HALT_WAIT_BLOB));
         stage = 'VM確認（転送前）';
-        if (!firmware) {
-            const vector = await read(0x08000800, 4);
-            if (vector.slice(0, 4).every(b => b === 255)) throw new Error('VM領域が空です');
-        }
+
         stage = 'Flashロック確認・解除（消去前）';
         if (await control() & 0x8080) {
             for (const reg of [0x40022004, 0x40022008, 0x40022024]) {
@@ -460,7 +469,7 @@ async function flashBootHid(binary, status, firmware) {
         for (let off = binary.length - PAGE_SIZE; off >= 0; off -= PAGE_SIZE) {
             const addr = base + off;
             status('書込中 ' + ((binary.length - off) / PAGE_SIZE) + '/' + binary.length / PAGE_SIZE);
-            if (firmware && (await read(addr, PAGE_SIZE)).every((v,i)=>v===binary[off+i])) continue;
+            if ((await read(addr, PAGE_SIZE)).every((v,i)=>v===binary[off+i])) continue;
             stage = '消去 0x' + addr.toString(16);
             await write(CTLR, 0x20000);
             await write(0x40022014, addr);
@@ -493,6 +502,7 @@ async function flashBootHid(binary, status, firmware) {
 }
 
 async function flashUserSerial(binary, status) {
+    if (binary[5] & BUZZER_REQUIRED) throw new Error('Buzzer Playは通常WebHIDで書き込んでください');
     if (!navigator.serial) throw new Error('WebSerial非対応です');
     const port = await navigator.serial.requestPort();
     await port.open({baudRate: 115200});
@@ -537,94 +547,6 @@ async function flashUserSerial(binary, status) {
         }
         writer?.releaseLock();
         await bounded(port.close(), 'UART切断').catch(() => {});
-    }
-}
-
-async function b003Commit128(device, frame128, pollReportId) {
-    putU32Le(frame128, 124, 0x1234abcd);
-    await device.sendFeatureReport(0xaa, frame128.subarray(1, 128));
-    if (pollReportId === null) return;
-    for (let i = 0; i < 40; i++) {
-        try {
-            const dv = await device.receiveFeatureReport(pollReportId);
-            if (dv.byteLength > 0 && (dv.getUint8(0) === 0xff || (dv.byteLength >= 2 && dv.getUint8(0) === pollReportId && dv.getUint8(1) === 0xff))) {
-                return;
-            }
-        } catch (_e) {}
-        await new Promise((r) => setTimeout(r, 3));
-    }
-    throw new Error('RV003USB bootloader timeout');
-}
-
-async function flashViaRv003WebHid(targetAddr, rawBytes, onStatus) {
-    if (!('hid' in navigator)) {
-        throw new Error('WebHID unsupported in this browser (use Chrome / Edge)');
-    }
-    const pages = Math.max(1, Math.ceil(rawBytes.length / PAGE_SIZE));
-    const padded = new Uint8Array(pages * PAGE_SIZE);
-    padded.fill(0xff);
-    padded.set(rawBytes);
-
-    const devices = await navigator.hid.requestDevice({
-        filters: [{ vendorId: 0x1209, productId: 0xb803 }],
-    });
-    if (!devices || devices.length === 0) throw new Error('No RV003USB device selected');
-    const dev = devices[0];
-    if (!dev.opened) await dev.open();
-    try {
-        let pollId = 0xa8;
-        try { await dev.receiveFeatureReport(0xa8); } catch (_e) { pollId = 0xaa; }
-
-        const haltF = new Uint8Array(128);
-        haltF.set(B003_HALT_WAIT_BLOB, 4);
-        await b003Commit128(dev, haltF, pollId);
-
-        const writeWord = async (addr, val) => {
-            const f = new Uint8Array(128);
-            f.set(B003_WORD_WRITE_BLOB, 4);
-            putU32Le(f, 52, addr);
-            putU32Le(f, 56, 4);
-            putU32Le(f, 60, val);
-            await b003Commit128(dev, f, pollId);
-        };
-        await writeWord(0x40022004, 0x45670123);
-        await writeWord(0x40022004, 0xcdef89ab);
-        await writeWord(0x40022008, 0x45670123);
-        await writeWord(0x40022008, 0xcdef89ab);
-        await writeWord(0x40022024, 0x45670123);
-        await writeWord(0x40022024, 0xcdef89ab);
-
-        for (let p = 0; p < pages; p++) {
-            const addr = targetAddr + p * PAGE_SIZE;
-            const eraseF = new Uint8Array(128);
-            eraseF.set(B003_ERASE_BLOCK_BLOB, 4);
-            putU32Le(eraseF, 56, addr);
-            putU32Le(eraseF, 60, 0x4002200c);
-            putU32Le(eraseF, 64, 64 | (64 << 16));
-            await b003Commit128(dev, eraseF, pollId);
-
-            await writeWord(0x40022010, 0x00010000);
-            await writeWord(0x40022010, 0x00090000);
-
-            const writeF = new Uint8Array(128);
-            writeF.set(B003_WRITE64_FLASH_BLOB, 4);
-            putU32Le(writeF, 52, addr);
-            putU32Le(writeF, 56, 0x4002200c);
-            writeF.set(padded.subarray(p * PAGE_SIZE, (p + 1) * PAGE_SIZE), 60);
-            await b003Commit128(dev, writeF, pollId);
-
-            if (p === 0 || p === pages - 1 || p % 12 === 0) {
-                const pct = Math.round(((p + 1) / pages) * 100);
-                onStatus(\`書込中 \${pct}% (\${p + 1}/\${pages}頁 -> 0x\${addr.toString(16)})\`);
-            }
-        }
-
-        const bootF = new Uint8Array(128);
-        bootF.set(B003_RUN_APP_BLOB, 4);
-        await b003Commit128(dev, bootF, null);
-        return { pages, bytes: rawBytes.length };
-    } finally {
-        await dev.close().catch(() => {});
     }
 }
 
@@ -772,6 +694,22 @@ export function createDefaultUapsRegistry() {
         ctx.compileInputValue(b, 'PIN', 5);
         ctx.compileInputValue(b, 'FREQ', 440);
         ctx.compileInputValue(b, 'DURATION', 200);
+        ctx.emitU8(0x66);
+    }).registerStatement('uiapduino_buzzerPlay', (b, ctx) => {
+        const note = ctx.getNote(b);
+        const index = BUZZER_NOTES.indexOf(note);
+        if (index < 0) throw new Error('Buzzer Playの音名をメニューから選択してください');
+        ctx.requireBuzzer();
+        if (index === 0) {
+            ctx.compileInputValue(b, 'DURATION', 200);
+            ctx.emitU8(0x03);
+            return;
+        }
+        ctx.compileInputValue(b, 'PIN', 5);
+        ctx.emitPushInt(Math.round(440 * 2 ** ((index - 34) / 12)));
+        ctx.compileInputValue(b, 'DURATION', 200);
+        ctx.emitPushInt(1);
+        ctx.emitU8(0x48);
         ctx.emitU8(0x66);
     }).registerStatement('uiapduino_neoSetRgb', (b, ctx) => {
         ctx.compileInputValue(b, 'INDEX', 0);
@@ -929,6 +867,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     const topHats = Object.values(blocks).filter((b) => (!b.parent || b.topLevel) && registry.hats.has(b.opcode));
     if (topHats.length > MAX_TASKS) throw new Error("開始ブロックは4個までです");
     const tasks = [];
+    let requiresBuzzer = false;
 
     for (const hat of topHats.slice(0, MAX_TASKS)) {
         const code = [];
@@ -962,6 +901,13 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
                 code.push(op & 0xff, rel & 0xff, (rel >> 8) & 0xff);
             },
             currentOffset: () => code.length,
+            requireBuzzer: () => { requiresBuzzer = true; },
+            getNote: b => {
+                const ref = b.inputs?.NOTE;
+                const shadow = blocks[ref?.block ?? ref?.shadow];
+                return String(b.fields?.NOTE?.value ?? shadow?.fields?.buzzerNote?.value ??
+                    shadow?.fields?.NOTE?.value ?? 'A4');
+            },
             getField: (b, k, fb) => (b.fields?.[k]?.value !== undefined ? String(b.fields[k].value) : fb),
             allocVariable,
             allocBroadcast,
@@ -1035,7 +981,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     bin.fill(0xff);
     bin.set(MAGIC, 0);
     bin[4] = ISA_VERSION;
-    bin[5] = 0x01;
+    bin[5] = 0x01 | (requiresBuzzer ? BUZZER_REQUIRED : 0);
     bin[6] = rawSize & 0xff;
     bin[7] = (rawSize >> 8) & 0xff;
     bin[10] = tasks.length;
@@ -1114,6 +1060,7 @@ export class UIAPduinoScratchExtension {
             blocks: [
                 {
                     opcode: 'flashFirmware',
+                    hideFromPalette: true,
                     blockType: Scratch.BlockType.COMMAND,
                     text: 'UIAPduino に VM ファームウェアを書き込む [METHOD]',
                     arguments: {
@@ -1216,10 +1163,20 @@ export class UIAPduinoScratchExtension {
                 {
                     opcode: 'tone',
                     blockType: Scratch.BlockType.COMMAND,
-                    text: 'ピン [PIN] で [FREQ] Hz を [DURATION] ms 鳴らす',
+                    text: 'Buzzer Tone ピン [PIN] で [FREQ] Hz を [DURATION] ms 鳴らす',
                     arguments: {
                         PIN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5 },
                         FREQ: { type: Scratch.ArgumentType.NUMBER, defaultValue: 440 },
+                        DURATION: { type: Scratch.ArgumentType.NUMBER, defaultValue: 200 },
+                    },
+                },
+                {
+                    opcode: 'buzzerPlay',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Buzzer Play ピン [PIN] で [NOTE] を [DURATION] ms 演奏する',
+                    arguments: {
+                        PIN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5 },
+                        NOTE: { type: Scratch.ArgumentType.STRING, menu: 'buzzerNote', defaultValue: 'A4' },
                         DURATION: { type: Scratch.ArgumentType.NUMBER, defaultValue: 200 },
                     },
                 },
@@ -1330,6 +1287,11 @@ export class UIAPduinoScratchExtension {
                 },
             ],
             menus: {
+                buzzerNote: {
+                    acceptReporters: false,
+                    items: BUZZER_NOTES.map(value => ({text: value === '_*' ? '_*（休符）' : value, value})),
+                },
+
                 firmwareMethod: {
                     acceptReporters: false,
                     items: [
@@ -1353,6 +1315,7 @@ export class UIAPduinoScratchExtension {
 
     async flashFirmware(args) {
         const method = String(args?.METHOD || 'webhid');
+        if (method === 'webhid') return this.installFirmware();
         const vmBin = decodePrebuiltVmBinary();
         if (method === 'bin') {
             triggerDownload('uaps_vm.bin', vmBin, 'application/octet-stream');
@@ -1365,14 +1328,7 @@ export class UIAPduinoScratchExtension {
             this._setStatus(\`uaps_vm.hex (\${vmBin.length}B) を保存しました\`);
             return;
         }
-        try {
-            this._setStatus(\`VM ファームウェア (\${PREBUILT_VM_SIZE}B) 書込開始...\`);
-            const res = await flashViaRv003WebHid(VM_FLASH_BASE, vmBin, (s) => this._setStatus(s));
-            this._setStatus(\`VM書込完了: \${res.bytes}B (\${res.pages}頁 -> 0x08000800)\`);
-        } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            this._setStatus(\`VM書込エラー: \${msg}\`, true);
-        }
+        return this.installFirmware();
     }
 
     compileWorkspace() {
@@ -1419,7 +1375,7 @@ export class UIAPduinoScratchExtension {
         if (this._busy) return;
         this._busy = true;
         try {
-            this._setStatus(await installR11(msg=>this._setStatus(msg)));
+            this._setStatus(await installFirmwareImage(msg=>this._setStatus(msg)));
         } catch (e) {
             this._setStatus('導入中止 '+e.message,true);
         } finally { this._busy=false; }
@@ -1431,7 +1387,7 @@ export class UIAPduinoScratchExtension {
 
     // Preserve the original opcode in existing .sb3 projects.
     flashWorkspaceUsb() {
-        return this._flashWorkspace(flashUserHid);
+        return this.flashRunning();
     }
 
     // Fallback runtime stubs when previewed inside browser Scratch stage
@@ -1445,6 +1401,7 @@ export class UIAPduinoScratchExtension {
     digitalToggle() {}
     pwmWrite() {}
     tone() {}
+    buzzerPlay() {}
     neoSetRgb() {}
     neoShow() {}
     neoClear() {}

@@ -49,6 +49,10 @@ static inline int task_pop(uaps_task_t *t, int32_t *out) {
     return 1;
 }
 
+static int pop_pair(uaps_task_t *task, int32_t *left, int32_t *right) {
+    return task_pop(task, right) && task_pop(task, left);
+}
+
 static inline int task_peek(uaps_task_t *t, int32_t *out) {
     if (t->sp == 0) {
         t->state = TASK_FAULT;
@@ -59,8 +63,9 @@ static inline int task_peek(uaps_task_t *t, int32_t *out) {
     return 1;
 }
 
-static inline int task_jump_rel(uaps_vm_t *vm, uaps_task_t *t, uint16_t next_base, int16_t rel16) {
-    int32_t target = (int32_t)next_base + (int32_t)rel16;
+static int task_jump_rel(uaps_vm_t *vm, uaps_task_t *t) {
+    int16_t offset = read_i16_le(&vm->image[t->pc + 1u]);
+    int32_t target = (int32_t)t->pc + 3 + offset;
     if (target < (int32_t)UAPS_HEADER_SIZE || target >= (int32_t)vm->code_size) {
         t->state = TASK_FAULT;
         t->fault = FAULT_BAD_JUMP;
@@ -159,7 +164,7 @@ int vm_init(uaps_vm_t *vm, const uint8_t *image, uint16_t max_len) {
     return 0;
 }
 
-void vm_poll_triggers(uaps_vm_t *vm, uint32_t now_ms) {
+__attribute__((noinline)) void vm_poll_triggers(uaps_vm_t *vm, uint32_t now_ms) {
     if (!vm->image || vm->vm_fault != FAULT_NONE) return;
 
     uint32_t consumed_broadcast = 0;
@@ -232,7 +237,18 @@ static int32_t map_quotient(int64_t num, int32_t den) {
 #define map_quotient(num, den) ((int32_t)((num) / (int64_t)(den)))
 #endif
 
-void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
+#ifdef UAPS_HID
+/* A WS2812 frame masks interrupts. Bound bursts across all VM tasks so the
+ * software USB interface has time to receive control packets between frames. */
+#define NEO_USB_GAP_US 4000u
+static uint32_t last_neo_end_us;
+
+static int neo_bus_ready(void) {
+    return (uint32_t)(hal_micros() - last_neo_end_us) >= NEO_USB_GAP_US;
+}
+#endif
+
+__attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
     if (task_idx >= vm->active_tasks) return;
     uaps_task_t *t = &vm->tasks[task_idx];
     const uint8_t *code = vm->image;
@@ -289,7 +305,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_RANDOM:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 if (a > b) { c = a; a = b; b = c; }
                 {
                     uint32_t span = (uint32_t)(b - a) + 1u;
@@ -338,21 +354,21 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
 
             case OP_SWAP:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 if (!task_push(t, b) || !task_push(t, a)) return;
                 t->pc += 1u;
                 break;
 
             case OP_JMP:
                 if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                if (!task_jump_rel(vm, t)) return;
                 break;
 
             case OP_JZ:
                 if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 if (!task_pop(t, &a)) return;
                 if (a == 0) {
-                    if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                    if (!task_jump_rel(vm, t)) return;
                 } else {
                     t->pc += 3u;
                 }
@@ -362,7 +378,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 if (!task_pop(t, &a)) return;
                 if (a != 0) {
-                    if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                    if (!task_jump_rel(vm, t)) return;
                 } else {
                     t->pc += 3u;
                 }
@@ -373,7 +389,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (!task_peek(t, &a)) return;
                 if (a <= 0) {
                     t->sp--;
-                    if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                    if (!task_jump_rel(vm, t)) return;
                 } else {
                     t->pc += 3u;
                 }
@@ -384,7 +400,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (t->sp == 0) { t->state = TASK_FAULT; t->fault = FAULT_STACK_UNDERFLOW; return; }
                 t->stack[t->sp - 1u] -= 1;
                 if (t->stack[t->sp - 1u] > 0) {
-                    if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                    if (!task_jump_rel(vm, t)) return;
                     return;
                 } else {
                     t->sp--;
@@ -396,7 +412,7 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 if (!task_pop(t, &a)) return;
                 if (a == 0) {
-                    if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                    if (!task_jump_rel(vm, t)) return;
                     return;
                 } else {
                     t->pc += 3u;
@@ -405,58 +421,81 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
 
             case OP_FOREVER_YIELD:
                 if (t->pc + 3u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_jump_rel(vm, t, (uint16_t)(t->pc + 3u), read_i16_le(&code[t->pc + 1u]))) return;
+                if (!task_jump_rel(vm, t)) return;
                 return;
 
             case OP_LOAD_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_push(t, vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)])) return;
-                t->pc += 2u;
-                break;
-
             case OP_STORE_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
-                vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)] = a;
-                t->pc += 2u;
-                break;
-
-            case OP_ADD_G:
-                if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
-                if (!task_pop(t, &a)) return;
-                vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)] += a;
-                t->pc += 2u;
-                break;
-
-            case OP_ADD:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a + b)) return;
-                t->pc += 1u;
-                break;
-            case OP_SUB:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a - b)) return;
-                t->pc += 1u;
-                break;
-            case OP_MUL:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a * b)) return;
-                t->pc += 1u;
-                break;
-            case OP_DIV:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
-                if (b == 0) c = 0;
-                else if (a == (-2147483647 - 1) && b == -1) c = a;
-                else c = a / b;
-                if (!task_push(t, c)) return;
-                t->pc += 1u;
-                break;
-            case OP_MOD:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
-                if (b == 0) {
-                    c = 0;
-                } else if (a == (-2147483647 - 1) && b == -1) {
-                    c = 0;
+            case OP_ADD_G: {
+                if (t->pc + 2u > vm->code_size) {
+                    t->state = TASK_FAULT;
+                    t->fault = FAULT_BAD_JUMP;
+                    return;
+                }
+                int32_t *slot = &vm->globals[code[t->pc + 1u] & (UAPS_MAX_GLOBALS - 1u)];
+                if (op == OP_LOAD_G) {
+                    if (!task_push(t, *slot)) return;
                 } else {
-                    c = a % b;
-                    if (c != 0 && ((c < 0) != (b < 0))) c += b;
+                    if (!task_pop(t, &a)) return;
+                    if (op == OP_STORE_G) *slot = a;
+                    else *slot += a;
+                }
+                t->pc += 2u;
+                break;
+            }
+            case OP_DIV:
+            case OP_MOD:
+            case OP_ADD:
+            case OP_SUB:
+            case OP_MUL:
+            case OP_MIN:
+            case OP_MAX:
+            case OP_EQ:
+            case OP_NEQ:
+            case OP_LT:
+            case OP_LE:
+            case OP_GT:
+            case OP_GE:
+            case OP_AND:
+            case OP_OR:
+            case OP_BIT_AND:
+            case OP_BIT_OR:
+            case OP_BIT_XOR:
+            case OP_SHL:
+            case OP_SHR:
+                if (!pop_pair(t, &a, &b)) return;
+                switch (op) {
+                    case OP_DIV:
+                        if (b == 0) c = 0;
+                        else if (a == INT32_MIN && b == -1) c = a;
+                        else c = a / b;
+                        break;
+                    case OP_MOD:
+                        if (b == 0 || (a == INT32_MIN && b == -1)) c = 0;
+                        else {
+                            c = a % b;
+                            if (c != 0 && ((c < 0) != (b < 0))) c += b;
+                        }
+                        break;
+                    case OP_ADD: c = a + b; break;
+                    case OP_SUB: c = a - b; break;
+                    case OP_MUL: c = a * b; break;
+                    case OP_MIN: c = a < b ? a : b; break;
+                    case OP_MAX: c = a > b ? a : b; break;
+                    case OP_EQ: c = a == b ? 1 : 0; break;
+                    case OP_NEQ: c = a != b ? 1 : 0; break;
+                    case OP_LT: c = a < b ? 1 : 0; break;
+                    case OP_LE: c = a <= b ? 1 : 0; break;
+                    case OP_GT: c = a > b ? 1 : 0; break;
+                    case OP_GE: c = a >= b ? 1 : 0; break;
+                    case OP_AND: c = (a != 0 && b != 0) ? 1 : 0; break;
+                    case OP_OR: c = (a != 0 || b != 0) ? 1 : 0; break;
+                    case OP_BIT_AND: c = a & b; break;
+                    case OP_BIT_OR: c = a | b; break;
+                    case OP_BIT_XOR: c = a ^ b; break;
+                    case OP_SHL: c = (int32_t)((uint32_t)a << (b & 31)); break;
+                    case OP_SHR: c = a >> (b & 31); break;
+                    default: return;
                 }
                 if (!task_push(t, c)) return;
                 t->pc += 1u;
@@ -471,18 +510,10 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (!task_push(t, c)) return;
                 t->pc += 1u;
                 break;
-            case OP_MIN:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a < b ? a : b)) return;
-                t->pc += 1u;
-                break;
-            case OP_MAX:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a > b ? a : b)) return;
-                t->pc += 1u;
-                break;
             case OP_MAP:
                 /* Stack: val, inMin, inMax, outMin, outMax (top) */
                 if (!task_pop(t, &e) || !task_pop(t, &d) || !task_pop(t, &c) ||
-                    !task_pop(t, &b) || !task_pop(t, &a)) return;
+                    !pop_pair(t, &a, &b)) return;
                 if (c == b) {
                     if (!task_push(t, d)) return;
                 } else {
@@ -494,77 +525,25 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 break;
             case OP_CONSTRAIN:
                 /* Stack: val, lo, hi (top) */
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !pop_pair(t, &a, &b)) return;
                 if (b > c) { d = b; b = c; c = d; }
                 if (!task_push(t, a < b ? b : (a > c ? c : a))) return;
                 t->pc += 1u;
                 break;
 
-            case OP_EQ:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a == b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_NEQ:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a != b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_LT:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a < b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_LE:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a <= b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_GT:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a > b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_GE:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a >= b ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_AND:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (a != 0 && b != 0) ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_OR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (a != 0 || b != 0) ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
             case OP_NOT:
                 if (!task_pop(t, &a) || !task_push(t, a == 0 ? 1 : 0)) return;
-                t->pc += 1u;
-                break;
-            case OP_BIT_AND:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a & b)) return;
-                t->pc += 1u;
-                break;
-            case OP_BIT_OR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a | b)) return;
-                t->pc += 1u;
-                break;
-            case OP_BIT_XOR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a ^ b)) return;
-                t->pc += 1u;
-                break;
-            case OP_SHL:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, (int32_t)((uint32_t)a << (b & 31)))) return;
-                t->pc += 1u;
-                break;
-            case OP_SHR:
-                if (!task_pop(t, &b) || !task_pop(t, &a) || !task_push(t, a >> (b & 31))) return;
                 t->pc += 1u;
                 break;
 
             /* Peripherals */
             case OP_PIN_MODE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 hal_pin_mode(a, b);
                 t->pc += 1u;
                 break;
             case OP_DIGITAL_WRITE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 hal_digital_write(a, b != 0);
                 t->pc += 1u;
                 break;
@@ -582,35 +561,48 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_PWM_WRITE:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 hal_pwm_write(a, b);
                 t->pc += 1u;
                 break;
             case OP_TONE:
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !pop_pair(t, &a, &b)) return;
                 hal_tone(a, b, c);
                 t->pc += 1u;
+#ifdef UAPS_BUZZER
+                if (c > 0) {
+                    t->wait_until = hal_millis() + (uint32_t)c;
+                    t->state = TASK_WAIT_MS;
+                    return;
+                }
+#endif
                 break;
             case OP_NEO_SET_RGB:
-                if (!task_pop(t, &d) || !task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &d) || !task_pop(t, &c) || !pop_pair(t, &a, &b)) return;
                 hal_neo_set(a, b, c, d);
                 t->pc += 1u;
                 break;
             case OP_NEO_SHOW:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+#ifdef UAPS_HID
+                if (!neo_bus_ready()) return;
+#endif
+                if (!pop_pair(t, &a, &b)) return;
                 hal_neo_show(a, b);
                 t->pc += 1u;
 #ifdef UAPS_HID
-                /* Return to the USB dispatcher between display operations. */
+                last_neo_end_us = hal_micros();
                 return;
 #else
                 break;
 #endif
             case OP_NEO_CLEAR:
+#ifdef UAPS_HID
+                if (!neo_bus_ready()) return;
+#endif
                 hal_neo_clear();
                 t->pc += 1u;
 #ifdef UAPS_HID
-                /* Return to the USB dispatcher between display operations. */
+                last_neo_end_us = hal_micros();
                 return;
 #else
                 break;
@@ -621,12 +613,12 @@ void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
             case OP_I2C_WRITE_REG:
-                if (!task_pop(t, &c) || !task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!task_pop(t, &c) || !pop_pair(t, &a, &b)) return;
                 if (!task_push(t, hal_i2c_write_reg(a, b, c))) return;
                 t->pc += 1u;
                 break;
             case OP_I2C_READ_REG:
-                if (!task_pop(t, &b) || !task_pop(t, &a)) return;
+                if (!pop_pair(t, &a, &b)) return;
                 if (!task_push(t, hal_i2c_read_reg(a, b))) return;
                 t->pc += 1u;
                 break;
