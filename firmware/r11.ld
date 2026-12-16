@@ -1,11 +1,15 @@
 /* ch32v003_uaps.ld - Memory Map: 12KB startup + VM | 4KB User Bytecode */
 ENTRY( uaps_start )
 
+PROVIDE(uaps_user_flash_base = 0x08003000);
+ASSERT(uaps_user_flash_base >= 0x08003000 && uaps_user_flash_base <= 0x08003400 &&
+       (uaps_user_flash_base & 63) == 0, "Invalid UAPS user Flash boundary")
+
 MEMORY
 {
-    FLASH_VM (rx)   : ORIGIN = 0x08000000, LENGTH = 12K - 64
-    FLASH_RECORD (r) : ORIGIN = 0x08002FC0, LENGTH = 64
-    FLASH_USER (r)  : ORIGIN = 0x08003000, LENGTH = 4K
+    FLASH_VM (rx)   : ORIGIN = 0x08000000, LENGTH = uaps_user_flash_base - 0x08000000 - 64
+    FLASH_RECORD (r) : ORIGIN = uaps_user_flash_base - 64, LENGTH = 64
+    FLASH_USER (r)  : ORIGIN = uaps_user_flash_base, LENGTH = 0x08004000 - uaps_user_flash_base
     RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 2K
 }
 

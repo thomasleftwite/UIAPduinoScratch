@@ -134,6 +134,16 @@ uint32_t hal_micros(void) {
 
 #endif
 
+#ifdef UAPS_BUZZER
+/* One frequency per hardware timer. Track its owning pin until stop or expiry. */
+static struct {
+    uint32_t end;
+    uint8_t pin_plus_one;
+    uint8_t timed;
+} tones[2];
+
+#endif
+
 static void disable_pwm_on_pin(uint8_t pwm_id) {
     if (pwm_id < 4u && g_tim1_ready) {
         TIM1->CCER &= ~(1u << (pwm_id * 4u));
@@ -146,6 +156,10 @@ void hal_pin_mode(int32_t pin, int32_t mode) {
     if (pin < 0 || pin >= 12) return;
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     disable_pwm_on_pin(hw->pwm_id);
+#ifdef UAPS_BUZZER
+    if (tones[hw->pwm_id == 4u].pin_plus_one == pin + 1)
+        tones[hw->pwm_id == 4u].pin_plus_one = 0;
+#endif
 
     if (mode == HAL_PIN_OUTPUT) {
         set_pin_cfg(hw->port, hw->pin_bit, 0x03u); /* Output PP 50MHz */
@@ -253,29 +267,59 @@ static void tim2_ensure_init(uint16_t psc, uint16_t arr) {
     TIM2->CTLR1 |= TIM_CEN;
 }
 
+static void output_pwm(const uaps_pin_hw_t *hw, uint16_t psc, uint16_t arr, uint16_t compare) {
+    if (hw->pwm_id < 4u) {
+        tim1_ensure_init(psc, arr);
+        if (hw->pwm_id == 0u) TIM1->CH1CVR = compare;
+        else if (hw->pwm_id == 1u) TIM1->CH2CVR = compare;
+        else if (hw->pwm_id == 2u) TIM1->CH3CVR = compare;
+        else TIM1->CH4CVR = compare;
+        TIM1->CCER |= (1u << (hw->pwm_id * 4u));
+    } else {
+        tim2_ensure_init(psc, arr);
+        TIM2->CH3CVR = compare;
+        TIM2->CCER |= (1u << 8);
+    }
+}
+
+#ifdef UAPS_BUZZER
+static void stop_tone(unsigned timer) {
+    if (!tones[timer].pin_plus_one) return;
+    const unsigned pin = tones[timer].pin_plus_one - 1u;
+    tones[timer].pin_plus_one = 0;
+    g_pin_map[pin].port->BCR = 1u << g_pin_map[pin].pin_bit;
+    hal_pin_mode((int32_t)pin, HAL_PIN_OUTPUT);
+}
+
+void hal_tone_poll(uint32_t now) {
+    for (unsigned timer = 0; timer < 2; ++timer) {
+        if (tones[timer].pin_plus_one && tones[timer].timed &&
+            (int32_t)(now - tones[timer].end) >= 0) stop_tone(timer);
+    }
+}
+
+void hal_tone_stop_all(void) {
+    stop_tone(0);
+    stop_tone(1);
+}
+#endif
+
 void hal_pwm_write(int32_t pin, int32_t duty) {
     if (pin < 0 || pin >= 12) return;
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     if (hw->pwm_id == PWM_NONE) return;
+
+#ifdef UAPS_BUZZER
+    if (tones[hw->pwm_id == 4u].pin_plus_one) return;
+#endif
 
     if (duty < 0) duty = 0;
     if (duty > 255) duty = 255;
 
     set_pin_cfg(hw->port, hw->pin_bit, 0x0Bu); /* AF_PP 50MHz */
 
-    if (hw->pwm_id < 4u) {
-        /* ~1kHz PWM: 48MHz / (187 * 256) = 1002 Hz */
-        tim1_ensure_init(186u, 255u);
-        if (hw->pwm_id == 0u) TIM1->CH1CVR = (uint16_t)duty;
-        else if (hw->pwm_id == 1u) TIM1->CH2CVR = (uint16_t)duty;
-        else if (hw->pwm_id == 2u) TIM1->CH3CVR = (uint16_t)duty;
-        else TIM1->CH4CVR = (uint16_t)duty;
-        TIM1->CCER |= (1u << (hw->pwm_id * 4u));
-    } else {
-        tim2_ensure_init(186u, 255u);
-        TIM2->CH3CVR = (uint16_t)duty;
-        TIM2->CCER |= (1u << 8);
-    }
+    /* 48 MHz / (187 * 256) gives approximately 1 kHz. */
+    output_pwm(hw, 186u, 255u, (uint16_t)duty);
 }
 
 void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
@@ -283,6 +327,27 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     if (hw->pwm_id == PWM_NONE) return;
 
+#ifdef UAPS_BUZZER
+    /* D6 and D11 share the board's USB-C circuitry. */
+    if (pin == 6 || pin == 11) return;
+    const unsigned timer = hw->pwm_id == 4u;
+    if (tones[timer].pin_plus_one && tones[timer].pin_plus_one != pin + 1) return;
+    if (freq_hz <= 0 || duration_ms < 0) {
+        stop_tone(timer);
+        return;
+    }
+
+    /* Reconfiguring the timer would also change PWM on its other channels. */
+    if (!timer && (g_tim1_ready && (TIM1->CCER & 0x1111u & ~(1u << (4u * hw->pwm_id))))) return;
+    if (freq_hz < 50) freq_hz = 50;
+    if (freq_hz > 10000) freq_hz = 10000;
+    const uint16_t period = (uint16_t)((1000000u + (uint32_t)freq_hz / 2u) / (uint32_t)freq_hz);
+    set_pin_cfg(hw->port, hw->pin_bit, 0x0Bu);
+    output_pwm(hw, 47u, period - 1u, period / 2u);
+    tones[timer].pin_plus_one = (uint8_t)(pin + 1);
+    tones[timer].timed = duration_ms > 0;
+    tones[timer].end = hal_millis() + (uint32_t)duration_ms;
+#else
     if (freq_hz <= 0) {
         disable_pwm_on_pin(hw->pwm_id);
         return;
@@ -295,18 +360,7 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
     uint16_t half = arr >> 1;
     set_pin_cfg(hw->port, hw->pin_bit, 0x0Bu);
 
-    if (hw->pwm_id < 4u) {
-        tim1_ensure_init(47u, arr);
-        if (hw->pwm_id == 0u) TIM1->CH1CVR = half;
-        else if (hw->pwm_id == 1u) TIM1->CH2CVR = half;
-        else if (hw->pwm_id == 2u) TIM1->CH3CVR = half;
-        else TIM1->CH4CVR = half;
-        TIM1->CCER |= (1u << (hw->pwm_id * 4u));
-    } else {
-        tim2_ensure_init(47u, arr);
-        TIM2->CH3CVR = half;
-        TIM2->CCER |= (1u << 8);
-    }
+    output_pwm(hw, 47u, arr, half);
 
     if (duration_ms > 0) {
         if (duration_ms > 2000) duration_ms = 2000;
@@ -314,6 +368,7 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
         while ((int32_t)(hal_millis() - end) < 0) {}
         disable_pwm_on_pin(hw->pwm_id);
     }
+#endif
 }
 
 /* --- WS2812B 800kHz NeoPixel Driver (48MHz cycle-exact) --- */
