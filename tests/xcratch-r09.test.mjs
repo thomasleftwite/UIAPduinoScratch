@@ -297,10 +297,10 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install']){
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install']){
     test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const release=fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const release=fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
         const path=process.env['UAPS_'+release+'_BIN'];
         const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
@@ -482,6 +482,64 @@ for (const release of [11,12,13]) {
         }else{
             assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);
             assert.deepEqual(ops,[1,2,3,4,5]);
+        }
+    });
+}
+
+test('Legacy Servo compiles a pin and angle without palette exposure',()=>{
+    const ext=make();
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    blocks.a={id:'a',opcode:'uiapduino_servo',inputs:{ANGLE:{block:'angle'}}};
+    blocks.angle={id:'angle',opcode:'math_number',fields:{NUM:{value:'180'}}};
+    assert.ok(ext.getInfo().blocks.find(block=>block.opcode==='servo').hideFromPalette);
+    const {binary}=ext.compileWorkspace();
+    assert.equal(binary[5],5);
+    assert.deepEqual([...binary.slice(32,38)],[0x12,5,0x13,180,0,0x6e]);
+});
+
+test('Servo pulse block emits microseconds for runtime clipping',()=>{
+    const ext=make();
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    blocks.a={id:'a',opcode:'uiapduino_servoPulse',inputs:{PULSE:{block:'pulse'}}};
+    const block=ext.getInfo().blocks.find(block=>block.opcode==='servoPulse');
+    assert.equal(block.arguments.PULSE.defaultValue,1500);
+    assert.equal(block.hideFromPalette,undefined);
+    for(const value of [499,500,1500,2500,2501]){
+        blocks.pulse={id:'pulse',opcode:'math_number',fields:{NUM:{value:String(value)}}};
+        const {binary}=ext.compileWorkspace();
+        assert.equal(binary[5],9);
+        assert.deepEqual([...binary.slice(32,38)],[0x12,5,0x13,value&255,value>>8,0x6f]);
+    }
+});
+
+for (const [release,features,required,success] of [
+    [13,1,5,false],[14,1,5,false],[14,3,5,true],
+    [14,3,9,false],[14,7,9,true]
+]) {
+    test('Servo transfer capability R'+release+' mask '+features+' header '+required,async()=>{
+        const bin=new Uint8Array(64);bin[5]=required;
+        let response; const ops=[];
+        navigator.hid={requestDevice:async()=>[{
+            vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS R'+release,
+            async open(){},async close(){},
+            async sendFeatureReport(_,req){
+                ops.push(req[2]);
+                assert.equal(req[1],12);
+                response=new Uint8Array(72);
+                response.set(req.slice(0,5));response[2]|=128;
+                if(req[2]===1)
+                    response.set([1,release,1,64,0,48,0,8,0,16,64,features],6);
+                if(req[2]===4)response.set(bin,6);
+                new DataView(response.buffer).setUint16(70,crc(response),true);
+            },
+            async receiveFeatureReport(){return new DataView(response.buffer);}
+        }]};
+        if(success){
+            assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);
+            assert.deepEqual(ops,[1,2,3,4,5]);
+        }else{
+            await assert.rejects(flashRunningHid(bin,()=>{}),/R14以降|配置情報が不正|パルス幅指定に対応/);
+            assert.deepEqual(ops,[1]);
         }
     });
 }

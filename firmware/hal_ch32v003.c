@@ -144,6 +144,14 @@ static struct {
 
 #endif
 
+#ifdef UAPS_SERVO
+static uint8_t servo_channels;
+
+static unsigned servo_timer_channels(uint8_t pwm_id) {
+    return pwm_id == 4u ? 0x10u : 0x0fu;
+}
+#endif
+
 static void disable_pwm_on_pin(uint8_t pwm_id) {
     if (pwm_id < 4u && g_tim1_ready) {
         TIM1->CCER &= ~(1u << (pwm_id * 4u));
@@ -156,6 +164,9 @@ void hal_pin_mode(int32_t pin, int32_t mode) {
     if (pin < 0 || pin >= 12) return;
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     disable_pwm_on_pin(hw->pwm_id);
+#ifdef UAPS_SERVO
+    if (hw->pwm_id < 5u) servo_channels &= ~(1u << hw->pwm_id);
+#endif
 #ifdef UAPS_BUZZER
     if (tones[hw->pwm_id == 4u].pin_plus_one == pin + 1)
         tones[hw->pwm_id == 4u].pin_plus_one = 0;
@@ -309,6 +320,9 @@ void hal_pwm_write(int32_t pin, int32_t duty) {
     const uaps_pin_hw_t *hw = &g_pin_map[pin];
     if (hw->pwm_id == PWM_NONE) return;
 
+#ifdef UAPS_SERVO
+    if (servo_channels & servo_timer_channels(hw->pwm_id)) return;
+#endif
 #ifdef UAPS_BUZZER
     if (tones[hw->pwm_id == 4u].pin_plus_one) return;
 #endif
@@ -331,6 +345,9 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
     /* D6 and D11 share the board's USB-C circuitry. */
     if (pin == 6 || pin == 11) return;
     const unsigned timer = hw->pwm_id == 4u;
+#ifdef UAPS_SERVO
+    if (servo_channels & servo_timer_channels(hw->pwm_id)) return;
+#endif
     if (tones[timer].pin_plus_one && tones[timer].pin_plus_one != pin + 1) return;
     if (freq_hz <= 0 || duration_ms < 0) {
         stop_tone(timer);
@@ -370,6 +387,58 @@ void hal_tone(int32_t pin, int32_t freq_hz, int32_t duration_ms) {
     }
 #endif
 }
+
+#ifdef UAPS_SERVO
+void hal_servo_us(int32_t pin, int32_t pulse_us) {
+    if (pin != 0 && pin != 2 && pin != 5) return;
+    const uaps_pin_hw_t *hw = &g_pin_map[pin];
+    const unsigned tim2 = hw->pwm_id == 4u;
+    const unsigned channels = servo_channels & servo_timer_channels(hw->pwm_id);
+    const unsigned bit = 1u << hw->pwm_id;
+
+    /* Keep an active tone or conventional PWM undisturbed. */
+    if (tones[tim2].pin_plus_one) return;
+    if (!channels && (tim2 ? g_tim2_ready && (TIM2->CCER & TIM_CC3E)
+                           : g_tim1_ready && (TIM1->CCER & 0x1111u))) return;
+
+    if (pulse_us < 500) pulse_us = 500;
+    if (pulse_us > 2500) pulse_us = 2500;
+    const uint16_t pulse = (uint16_t)pulse_us;
+    if (!channels) {
+        set_pin_cfg(hw->port, hw->pin_bit, 0x0bu);
+        /* 1 MHz counter, PWM period 20 ms. */
+        output_pwm(hw, 47u, 19999u, pulse);
+    } else {
+        /* Write only the compare preload so updates do not restart the frame. */
+        if (tim2) TIM2->CH3CVR = pulse;
+        else if (pin == 0) TIM1->CH2CVR = pulse;
+        else TIM1->CH3CVR = pulse;
+        if (!(servo_channels & bit)) {
+            set_pin_cfg(hw->port, hw->pin_bit, 0x0bu);
+            TIM1->CCER |= 1u << (4u * hw->pwm_id);
+        }
+    }
+    servo_channels |= bit;
+}
+
+void hal_servo(int32_t pin, int32_t degrees) {
+    /* Compatibility for bytecode emitted by the angle-based R14 candidate. */
+    if (degrees < 0) degrees = 0;
+    if (degrees > 180) degrees = 180;
+    hal_servo_us(pin, 1000 + (degrees * 1000 + 90) / 180);
+}
+
+void hal_servo_stop_all(void) {
+    static const uint8_t pins[] = {0, 2, 5};
+    for (unsigned i = 0; i < sizeof(pins); ++i) {
+        const unsigned pin = pins[i];
+        const uaps_pin_hw_t *hw = &g_pin_map[pin];
+        if (!(servo_channels & (1u << hw->pwm_id))) continue;
+        hw->port->BCR = 1u << hw->pin_bit;
+        hal_pin_mode((int32_t)pin, HAL_PIN_OUTPUT);
+    }
+}
+#endif
 
 /* --- WS2812B 800kHz NeoPixel Driver (48MHz cycle-exact) --- */
 void hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b) {

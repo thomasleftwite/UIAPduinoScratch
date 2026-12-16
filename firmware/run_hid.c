@@ -90,7 +90,9 @@ static int process(void) {
             1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
             (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
             (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
-#ifdef UAPS_BUZZER
+#ifdef UAPS_SERVO
+            7
+#elif defined(UAPS_BUZZER)
             1
 #else
             0
@@ -107,6 +109,9 @@ static int process(void) {
         boot_window = active = pages = 0;
 #ifdef UAPS_BUZZER
         hal_tone_stop_all();
+#endif
+#ifdef UAPS_SERVO
+        hal_servo_stop_all();
 #endif
         if (write_boot_record(0)) return 7;
         pages = remaining = page;

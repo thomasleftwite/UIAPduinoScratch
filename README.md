@@ -1,6 +1,12 @@
 # UIAPduinoScratch
 
-[R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
+[R14 Servoの仕様と実機試験](docs/R14.md) · [R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
+
+## R14 Servoを使う
+
+1. [R14 Firmware](firmware/UIAPduinoXcratch_R14.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [UIAPduino拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
+2. UIAPduinoのUSBを抜き、リセットボタンを押したまま接続してから離します。「ファームウェアをフラッシュ」でR14のファイルを選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
+3. 通常モードの「UIAPduino UAPS R14」に「ブロックコードを書込み（WebHID）」で転送します。Servoの指定範囲は500～2,500 µs、周期は20 msです。[D5試験用SB3](examples/R14_Servo_D5.sb3)はスペースキーで転送できます。
 
 ## R13 Buzzerを使う
 

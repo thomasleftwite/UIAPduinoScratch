@@ -627,6 +627,18 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 hal_uart_print_int(a);
                 t->pc += 1u;
                 break;
+#ifdef UAPS_SERVO
+            case OP_SERVO:
+                if (!pop_pair(t, &a, &b)) return;
+                hal_servo(a, b);
+                t->pc += 1u;
+                break;
+            case OP_SERVO_US:
+                if (!pop_pair(t, &a, &b)) return;
+                hal_servo_us(a, b);
+                t->pc += 1u;
+                break;
+#endif
             case OP_SYSCALL:
                 if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 hal_syscall(code[t->pc + 1u]);

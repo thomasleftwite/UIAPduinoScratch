@@ -7,7 +7,7 @@ p = argparse.ArgumentParser()
 p.add_argument("ch32fun", type=Path, help="directory containing ch32fun.c")
 p.add_argument("output", type=Path)
 p.add_argument("--package", type=Path, default=Path.home()/"AppData/Local/Arduino15/packages/UIAP_HID")
-p.add_argument("--release", type=int, choices=(11, 12, 13), default=11)
+p.add_argument("--release", type=int, choices=(11, 12, 13, 14), default=11)
 p.add_argument("--user-base", type=lambda value: int(value, 0), default=0x08003000)
 args = p.parse_args()
 if not 0x08003000 <= args.user_base <= 0x08003400 or args.user_base % 64:
@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run("gcc","-march=rv32ec","-mabi=ilp32e","-DCH32V003=1","-DUAPS_HID","-DRV003USB_USE_REBOOT_FEATURE_REPORT=0","-Oz","-fno-inline-small-functions","-flto","-fno-fat-lto-objects",
         "-ffunction-sections","-fdata-sections","-fno-builtin","-nostdlib","-msmall-data-limit=0",
         "-g", f"-DUAPS_RELEASE={args.release}",
-        *(["-DUAPS_BUZZER"] if args.release == 13 else []), f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
+        *(["-DUAPS_BUZZER"] if args.release >= 13 else []),
+        *(["-DUAPS_SERVO"] if args.release >= 14 else []), f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
         "-I.", "-I",fw,"-I",args.ch32fun.resolve(),
         f"-Wl,--defsym=uaps_user_flash_base={args.user_base:#x},--gc-sections,-Map={map_file}",
         "-T",fw/"r11.ld",

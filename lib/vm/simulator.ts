@@ -782,6 +782,28 @@ export class UapsVmSimulator {
           this.uartLog = [...this.uartLog.slice(-19), `${this.uptimeMs}ms> ${v}`];
           t.pc += 1; break;
         }
+        case 0x6e: { // SERVO
+          const degrees = this.pop(t);
+          const pin = this.pop(t);
+          if (degrees === null || pin === null) return;
+          if (pin === 0 || pin === 2 || pin === 5) {
+            const angle = Math.max(0, Math.min(180, degrees));
+            this.uartLog = [...this.uartLog.slice(-19), `[SERVO] pin=${pin} ${angle}deg`];
+          }
+          t.pc += 1;
+          break;
+        }
+        case 0x6f: { // SERVO_US
+          const requested = this.pop(t);
+          const pin = this.pop(t);
+          if (requested === null || pin === null) return;
+          if (pin === 0 || pin === 2 || pin === 5) {
+            const pulse = Math.max(500, Math.min(2500, requested));
+            this.uartLog = [...this.uartLog.slice(-19), `[SERVO] pin=${pin} ${pulse}us`];
+          }
+          t.pc += 1;
+          break;
+        }
         case 0xe0: // SYSCALL
           if (t.pc + 2 > this.codeSize) { t.state = 'FAULT'; t.fault = 'FAULT_BAD_JUMP'; return; }
           t.pc += 2;
