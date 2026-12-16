@@ -197,7 +197,7 @@ function crc(bytes) {
     }
     return n;
 }
-for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZero','max','transientReceive','failedReceive','flashStatus5']){
+for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZero','max','transientReceive','failedReceive','flashStatus5','restartAfterMismatch','restartAfterDisconnect']){
     test('R11 running '+fault,async()=>{
         const ext=make(), pages=new Map(), ops=[];
         if(fault==='max'){
@@ -209,15 +209,17 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             blocks.v={opcode:'math_number',fields:{NUM:{value:2}}};
             ext.runtime.targets[0].blocks._blocks=blocks;
         }
-        let reply,closed=false,first=true,receiveErrors=0;
+        let reply,closed=false,first=true,receiveErrors=0,attempt=0;
+        const writtenPages=[];
         const dev={vendorId:0x1209,productId:0xd004,productName:fault==='wrongDevice'?'other':'UIAPduino UAPS R11',
-            async open(){},async close(){closed=true;},
+            async open(){attempt++;},async close(){closed=true;},
             async sendFeatureReport(id,frame){
                 assert.equal(id,0);
                 assert.equal(frame.length,72);
                 assert.equal(crc(frame),new DataView(frame.buffer).getUint16(70,true));
                 const op=frame[2],p=frame[4];
                 ops.push(op);
+                if(op===3)writtenPages.push(p);
                 reply=Buffer.from(frame);
                 reply[2]|=128;
                 if(op===3){
@@ -228,7 +230,7 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
                 }
                 if(op===4){
                     reply.set(pages.get(p),6);
-                    if(fault==='mismatch')reply[6]^=1;
+                    if(fault==='mismatch' || (fault==='restartAfterMismatch' && attempt===1))reply[6]^=1;
                 }
                 if(fault==='vmError' && op===5)reply[5]=3;
                 reply.writeUInt16LE(crc(reply),70);
@@ -236,6 +238,8 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             },
             async receiveFeatureReport(id){
                 assert.equal(id,0);
+                if(fault==='restartAfterDisconnect' && attempt===1 && ops.at(-1)===3)
+                    throw new DOMException('Device disconnected', 'NetworkError');
                 if((fault==='failedReceive' && ops.at(-1)===3) ||
                     (fault==='transientReceive' && ops.at(-1)===3 && receiveErrors===0)){
                     receiveErrors++;
@@ -250,6 +254,20 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
             return [dev];
         }};
         await ext.flashRunning();
+        if(fault.startsWith('restartAfter')){
+            assert.match(ext.flashStatus(),/書込中止.*最初から書き込みます/);
+            assert.equal(attempt,1);
+            assert.ok(!ops.includes(5));
+            assert.equal(closed,true);
+            ops.length=0;
+            writtenPages.length=0;
+            await ext.flashRunning();
+            assert.equal(attempt,2);
+            assert.deepEqual(ops,[1,2,3,3,4,4,5]);
+            assert.deepEqual(writtenPages,[1,0]);
+            assert.match(ext.flashStatus(),/VM開始応答あり/);
+            return;
+        }
         if(['ok','busy','idZero','max','transientReceive'].includes(fault)){
             assert.match(ext.flashStatus(),/VM開始応答あり/);
             const expected=ext.compileWorkspace().binary;

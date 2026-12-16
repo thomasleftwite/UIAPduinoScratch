@@ -114,7 +114,7 @@
 | `0x66` | `TONE` | peripheral | none (1B) | -3 / +0 | ブザー/トーン出力 (pin, freqHz, durationMs) |
 | `0x67` | `NEO_SET_RGB` | peripheral | none (1B) | -4 / +0 | WS2812B LED バッファ色設定 (idx, r, g, b) |
 | `0x68` | `NEO_SHOW` | peripheral | none (1B) | -2 / +0 | WS2812B 800kHz シリアル送信 (pin, count) |
-| `0x69` | `NEO_CLEAR` | peripheral | none (1B) | -0 / +0 | WS2812B バッファ全消灯 |
+| `0x69` | `NEO_CLEAR` | peripheral | none (1B) | -0 / +0 | WS2812B の色バッファをゼロにし、電源投入後に送信した全ピンへ消灯データを送る |
 | `0x6a` | `I2C_INIT` | peripheral | none (1B) | -1 / +0 | I2C 初期化 (clockKHz: 100 or 400 on PC1/PC2) |
 | `0x6b` | `I2C_WRITE_REG` | peripheral | none (1B) | -3 / +1 | I2C 1バイト書込 (addr7, reg, val -> 0:OK, -1:NACK) |
 | `0x6c` | `I2C_READ_REG` | peripheral | none (1B) | -2 / +1 | I2C 1バイト読込 (addr7, reg -> 0..255 or -1) |

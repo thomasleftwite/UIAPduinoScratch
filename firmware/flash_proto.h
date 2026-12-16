@@ -22,6 +22,10 @@
 #define PROTO_STAT_BAD_IMAGE    0x04u
 
 int  uaps_flash_write_page(uint32_t addr, const uint8_t *page64);
+#ifdef UAPS_HID
+#define UAPS_BOOT_RECORD_ADDR (UAPS_USER_FLASH_BASE - UAPS_FLASH_PAGE_SIZE)
+int uaps_flash_write_boot_record(const uint8_t *record);
+#endif
 void proto_init(void);
 void proto_poll(uaps_vm_t *vm, uint8_t *vm_active);
 
