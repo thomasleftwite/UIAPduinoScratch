@@ -954,6 +954,30 @@ export const ISA_OPCODES: OpcodeDef[] = [
     cSemantics: 'key = pop(); modifiers = pop(); hal_key_tap(modifiers, key);',
   },
 
+  {
+    code: 0x73,
+    mnemonic: 'MOUSE_MOVE',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'HIDマウスを相対移動。X/Yを-127～127に制限 (R17)',
+    cSemantics: 'y = pop(); x = pop(); hal_mouse_move(x, y);',
+  },
+
+  {
+    code: 0x74,
+    mnemonic: 'MOUSE_ACTION',
+    category: 'extension',
+    operandType: 'u8',
+    sizeBytes: 2,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'HIDマウスのクリック、ダブルクリック、ドラッグ、スクロール (R17)',
+    cSemantics: 'y = pop(); x = pop(); hal_mouse_action(op_u8, x, y);',
+  },
+
   // 0xE0: Future Syscall Extension
   {
     code: 0xE0,

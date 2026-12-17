@@ -2,6 +2,12 @@
 
 [R15 HC-SR04の仕様と実機試験](docs/R15.md) · [R14 Servoの仕様と実機試験](docs/R14.md) · [R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
 
+## HID開発版 R17を使う
+
+1. [R17 Firmware](firmware/UIAPduinoXcratch_R17.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R17対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
+2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR17を選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
+3. 通常モードの「UIAPduino UAPS HID R17」に「ブロックコードを書込み（WebHID）」で転送します。Mouseは移動、クリック、ダブルクリック、ドラッグ、スクロール、全ボタン解放に対応します。Keyboard・Buzzer・NeoPixelも使えます。ブロックコード領域は4 KBです。[R17の仕様・実機検証](docs/R17.md)
+
 ## HID開発版 R16を使う
 
 1. [R16 Firmware](firmware/UIAPduinoXcratch_R16.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R16対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。

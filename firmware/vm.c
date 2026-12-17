@@ -665,6 +665,23 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 return;
 #endif
+#ifdef UAPS_MOUSE
+            case OP_MOUSE_MOVE:
+            case OP_MOUSE_ACTION:
+                if (op == OP_MOUSE_ACTION && t->pc + 2u > vm->code_size) {
+                    t->state = TASK_FAULT;
+                    t->fault = FAULT_BAD_JUMP;
+                    return;
+                }
+                if (!pop_pair(t, &a, &b)) return;
+                if (!hal_mouse_action(op == OP_MOUSE_ACTION ? code[t->pc + 1u] : 0, a, b)) {
+                    task_push(t, a);
+                    task_push(t, b);
+                    return;
+                }
+                t->pc += op == OP_MOUSE_ACTION ? 2u : 1u;
+                return;
+#endif
             case OP_SYSCALL:
                 if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 hal_syscall(code[t->pc + 1u]);

@@ -42,6 +42,9 @@ int     hal_sonar_active_task(void);
 #ifdef UAPS_KEYBOARD
 int      hal_key_tap(uint8_t modifiers, uint8_t key);
 #endif
+#ifdef UAPS_MOUSE
+int      hal_mouse_action(uint8_t action, int32_t x, int32_t y);
+#endif
 void     hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b);
 void     hal_neo_show(int32_t pin, int32_t count);
 void     hal_neo_clear(void);

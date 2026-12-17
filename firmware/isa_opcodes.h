@@ -21,7 +21,9 @@
     UAPS_USER_FLASH_BASE % UAPS_FLASH_PAGE_SIZE
 #error Invalid UAPS user Flash boundary
 #endif
-#ifdef UAPS_KEYBOARD
+#ifdef UAPS_MOUSE
+#define UAPS_HID_IMAGE_FLAGS 0xe3u
+#elif defined(UAPS_KEYBOARD)
 #define UAPS_HID_IMAGE_FLAGS 0x63u
 #endif
 #define UAPS_HEADER_SIZE      32u
@@ -112,6 +114,8 @@ typedef enum {
     OP_SONAR_INIT       = 0x70, /* (Trig GPIO, Echo GPIO) */
     OP_SONAR_CM         = 0x71, /* ( -> integer cm; 999 timeout, -1 invalid) */
     OP_KEY_TAP          = 0x72, /* R16 Keyboard: (modifier mask, key usage; 0 releases all) */
+    OP_MOUSE_MOVE       = 0x73, /* R17 Mouse: (relative X, relative Y) */
+    OP_MOUSE_ACTION     = 0x74, /* R17 Mouse: immediate action/button, (X, Y) */
     OP_SYSCALL          = 0xE0, /* 2B: 将来拡張用システムコールフック (HID / OLED / KV 等) */
 } uaps_opcode_t;
 

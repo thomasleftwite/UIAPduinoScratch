@@ -7,12 +7,12 @@ p = argparse.ArgumentParser()
 p.add_argument("ch32fun", type=Path, help="directory containing ch32fun.c")
 p.add_argument("output", type=Path)
 p.add_argument("--package", type=Path, default=Path.home()/"AppData/Local/Arduino15/packages/UIAP_HID")
-p.add_argument("--release", type=int, choices=(11, 12, 13, 14, 15, 16), default=11)
+p.add_argument("--release", type=int, choices=(11, 12, 13, 14, 15, 16, 17), default=11)
 p.add_argument("--user-base", type=lambda value: int(value, 0), default=0x08003000)
 args = p.parse_args()
 if not 0x08003000 <= args.user_base <= 0x08003400 or args.user_base % 64:
     p.error("--user-base must be a 64-byte boundary between 0x08003000 and 0x08003400")
-if args.release in (11, 16) and args.user_base != 0x08003000:
+if args.release in (11, 16, 17) and args.user_base != 0x08003000:
     p.error("This release requires the 4 KB layout")
 firmware_size = args.user_base - 0x08000000
 core = args.package/"hardware/ch32v/1.2.13/cores/arduino"
@@ -29,9 +29,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for old,new in [("HID_REPORT_COUNT( 32 )","HID_REPORT_COUNT( 72 )"),("0x29, 0x00","0x22, 0x00"),("UIAPduino WebHID\"",f"UIAPduino UAPS R{args.release}\""),("WOHID000",f"UAPS00{args.release}")]:
         assert old in cfg, old
         cfg=cfg.replace(old,new)
-    if args.release == 16:
+    if args.release >= 16:
         cfg = cfg.replace('#define ENDPOINTS 2', '#define ENDPOINTS 3')
-        cfg = cfg.replace('UIAPduino UAPS R16', 'UIAPduino UAPS HID R16').replace('UAPS0016', 'UAPSH016')
+        cfg = cfg.replace(f'UIAPduino UAPS R{args.release}', f'UIAPduino UAPS HID R{args.release}').replace(f'UAPS00{args.release}', f'UAPSH0{args.release}')
         cfg = cfg.replace('static const uint8_t config_descriptor[] = {',
             '#include "keyboard_descriptor.h"\n'
             'static const uint8_t config_descriptor[] __attribute__((section(".usb_late"))) = {')
@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory() as tmp:
         *(["-DUAPS_BUZZER"] if args.release >= 13 else []),
         *(["-DUAPS_SERVO"] if 14 <= args.release <= 15 else []),
         *(["-DUAPS_SONAR"] if args.release == 15 else []),
-        *(["-DUAPS_KEYBOARD"] if args.release == 16 else []), f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
+        *(["-DUAPS_KEYBOARD"] if args.release >= 16 else []),
+        *(["-DUAPS_MOUSE"] if args.release == 17 else []), f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
         "-I.", "-I",fw,"-I",args.ch32fun.resolve(),
         f"-Wl,--defsym=uaps_user_flash_base={args.user_base:#x},--gc-sections,-Map={map_file}",
         "-T",fw/"r11.ld",

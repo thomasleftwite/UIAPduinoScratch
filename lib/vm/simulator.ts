@@ -829,6 +829,22 @@ export class UapsVmSimulator {
           t.pc += 1;
           break;
         }
+        case 0x73: // MOUSE_MOVE
+        case 0x74: { // MOUSE_ACTION
+          if (op === 0x74 && t.pc + 2 > this.codeSize) {
+            t.state = 'FAULT';
+            t.fault = 'FAULT_BAD_JUMP';
+            return;
+          }
+          const y = this.pop(t); const x = this.pop(t);
+          if (x === null || y === null) return;
+          const clip = (n: number) => Math.max(-127, Math.min(127, n));
+          const action = op === 0x74 ? code[t.pc + 1] : 0;
+          const message = op === 0x73 ? '[MOUSE_MOVE]' : `[MOUSE_ACTION] action=${action & 0xf8} buttons=${action & 7}`;
+          this.uartLog = [...this.uartLog.slice(-19), `${message} x=${clip(x)} y=${clip(y)}`];
+          t.pc += op === 0x74 ? 2 : 1;
+          break;
+        }
         case 0xe0: // SYSCALL
           if (t.pc + 2 > this.codeSize) { t.state = 'FAULT'; t.fault = 'FAULT_BAD_JUMP'; return; }
           t.pc += 2;

@@ -226,6 +226,9 @@ const SERVO_US_REQUIRED = 8;
 const SONAR_REQUIRED = 16;
 const KEYBOARD_REQUIRED = 32;
 const KEYBOARD_BLOCKS_REQUIRED = 64;
+const MOUSE_REQUIRED = 128;
+const MOUSE_ACTIONS_FEATURE = 128;
+const MOUSE_BUTTONS = {Left: 1, Center: 4, Right: 2};
 const MODIFIERS = Object.freeze({CTRL: 1, Shift: 2, Alt: 4, Windows: 8});
 const SPECIAL_KEYS = Object.freeze({
     '右矢印': 0x4f, '左矢印': 0x50, '下矢印': 0x51, '上矢印': 0x52,
@@ -258,9 +261,11 @@ const BUZZER_NOTES = ['_*', ...Array.from({length:61}, (_, index) =>
     NOTE_NAMES[index % 12] + (2 + Math.floor(index / 12)))];
 
 function userCapacity(layout, release, required) {
-    if ((required & (KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED)) && release !== 16)
+    if ((required & MOUSE_REQUIRED) && release !== 17)
+        throw new Error('MouseにはHID開発版R17が必要です');
+    if ((required & (KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED | MOUSE_REQUIRED)) && release < 16)
         throw new Error('Keyboard試験にはHID開発版R16が必要です');
-    if (release === 16 && (required & (SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED)))
+    if (release >= 16 && (required & (SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED)))
         throw new Error('ServoとHC-SR04のプログラムには教育版R15を使ってください');
     if ((required & SONAR_REQUIRED) && release < 15) throw new Error('HC-SR04にはR15以降が必要です');
     if ((required & (SERVO_REQUIRED | SERVO_US_REQUIRED)) && release < 14) throw new Error('ServoにはR14以降が必要です');
@@ -269,11 +274,12 @@ function userCapacity(layout, release, required) {
         if (layout.some(Boolean)) throw new Error('R11の配置情報が不正です');
         return USER_FLASH_BYTES;
     }
-    const expectedFeatures = release === 16 ? 17 : release >= 15 ? 15
+    const expectedFeatures = release === 17 ? 113 | MOUSE_ACTIONS_FEATURE : release === 16 ? 17 : release >= 15 ? 15
         : release >= 14 ? BUZZER_FEATURE | SERVO_FEATURE
         : release >= 13 ? BUZZER_FEATURE : 0;
     const knownFeatureSet = layout[11] === expectedFeatures ||
         (release === 16 && layout[11] === 49) ||
+        (release === 17 && layout[11] === 113) ||
         (release === 14 && layout[11] === (expectedFeatures | SERVO_US_FEATURE));
     const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
     const base = view.getUint32(4, true);
@@ -284,8 +290,10 @@ function userCapacity(layout, release, required) {
         !knownFeatureSet || layout.subarray(12).some(Boolean)) throw new Error('Firmwareの配置情報が不正です');
     if ((required & SERVO_US_REQUIRED) && !(layout[11] & SERVO_US_FEATURE))
         throw new Error('パルス幅指定に対応するR14へ更新してください');
-    if ((required & KEYBOARD_BLOCKS_REQUIRED) && layout[11] !== 49)
+    if ((required & KEYBOARD_BLOCKS_REQUIRED) && !(layout[11] & 32))
         throw new Error('Keyboardブロックに対応する更新版R16を導入してください');
+    if ((required & MOUSE_REQUIRED) && !(layout[11] & MOUSE_ACTIONS_FEATURE))
+        throw new Error('Mouseブロックに対応する更新版R17を導入してください');
     return bytes;
 }
 
@@ -295,12 +303,13 @@ async function flashRunningHid(binary, status) {
     const filter = { vendorId: 0x1209, productId: 0xd004, usagePage: 0xff00 };
     const devices = await navigator.hid.requestDevice({filters:[filter]});
     const dev = devices[0];
-    const release = dev?.productName === 'UIAPduino UAPS HID R16' ? 16
+    const release = dev?.productName === 'UIAPduino UAPS HID R17' ? 17
+        : dev?.productName === 'UIAPduino UAPS HID R16' ? 16
         : Number(/^UIAPduino UAPS R(11|12|13|14|15)$/.exec(dev?.productName || '')?.[1] || 0);
     const protocol = release >= 12 ? 12 : release;
     if (devices.length !== 1 || dev.opened || dev.vendorId !== filter.vendorId ||
         dev.productId !== filter.productId || !protocol ||
-        (release === 16 && !dev.collections?.some(collection => collection.usagePage === 0xff00)))
+        (release >= 16 && !dev.collections?.some(collection => collection.usagePage === 0xff00)))
         throw new Error('通常モードの UIAPduino UAPS の書込用機器を選択してください');
     let seq = crypto.getRandomValues(new Uint8Array(1))[0];
     async function request(op, page = 0, payload) {
@@ -350,13 +359,13 @@ async function flashRunningHid(binary, status) {
     await bounded(dev.open(),'WebHID接続');
     try {
         const layout = await request(1, protocol === 12 ? 1 : 0);
-        const capacity = userCapacity(layout, release, binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED));
+        const capacity = userCapacity(layout, release, binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED | MOUSE_REQUIRED));
         if (binary.length > capacity) {
             throw new Error('容量超過。必要 ' + binary.length + ' B、使用可能 ' + capacity +
                 ' B、超過 ' + (binary.length - capacity) + ' B');
         }
         status('VM一時停止・書込中');
-        await request(2,count,release === 16 ? binary.subarray(5,6) : undefined);
+        await request(2,count,release >= 16 ? binary.subarray(5,6) : undefined);
         for (let p=count-1;p>=0;p--) await request(3,p,binary.subarray(p*64,p*64+64));
         status('全ページ照合中');
         for (let p=0;p<count;p++) {
@@ -381,7 +390,9 @@ const R13_SHA256 = '8c02ce404e55e1507b710c94e23b56974e370c5d108d43ced6935c813938
 const R14_SHA256 = '7eafef20dd73f2567bcf77f2937e437bc437f355310073a30daba586f0991482';
 const R15_SHA256 = '1ffcba77f38b0dbb4023d44d08e8210974bdc0a788726b7b8f3def84bbc3c98b';
 const R16_SHA256 = 'cdb8ca4740aefa776b7607798ffe3a54e2037947561936cae2d09b370c07b62c';
+const R17_SHA256 = '88726f84e515ef547445df653ff303b4ef69df3498ae13287365086489514cdd';
 const firmwareImages = [
+    {bytes: 12288, sha256: R17_SHA256},
     {bytes: 12288, sha256: R16_SHA256},
     {bytes: 12288, sha256: R15_SHA256},
     {bytes: 12288, sha256: R14_SHA256},
@@ -400,7 +411,7 @@ async function installFirmwareImage(status) {
         const steps = document.createElement('ol');
         for (const instruction of [
             'UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBを接続し、ボタンを離します。',
-            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択します。',
+            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、HID開発版R16、またはR17のファイル を選択します。',
             '「フラッシュ」を押し、機器一覧から「32V003」を選んで接続します。',
             '照合と起動の結果が表示されるまで、USBケーブルを抜かないでください。',
         ]) {
@@ -419,7 +430,7 @@ async function installFirmwareImage(status) {
         close.textContent = '中止';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択してください。';
+        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、HID開発版R16、またはR17のファイル を選択してください。';
         dialog.append(heading, steps, file, start, close, message);
         document.body.append(dialog);
 
@@ -441,7 +452,7 @@ async function installFirmwareImage(status) {
             image = undefined;
             const chosen = file.files[0];
             if (!chosen) {
-                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択してください。';
+                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、HID開発版R16、またはR17のファイル を選択してください。';
                 return;
             }
             message.textContent = 'ファイルを確認中…';
@@ -561,7 +572,7 @@ async function flashBootHid(binary, status, expectedBytes) {
 }
 
 async function flashUserSerial(binary, status) {
-    if (binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED)) throw new Error('このブロック構成は通常WebHIDで書き込んでください');
+    if (binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED | MOUSE_REQUIRED)) throw new Error('このブロック構成は通常WebHIDで書き込んでください');
     if (!navigator.serial) throw new Error('WebSerial非対応です');
     const port = await navigator.serial.requestPort();
     await port.open({baudRate: 115200});
@@ -637,6 +648,12 @@ export class UapsBlockRegistry {
 }
 
 export function createDefaultUapsRegistry() {
+    const buttonAction = (b, ctx, action) => {
+        const button = ctx.getField(b, 'BUTTON', 'Left');
+        if (!Object.hasOwn(MOUSE_BUTTONS, button)) throw new Error('Mouseボタンを選択してください');
+        ctx.emitU8(0x74);
+        ctx.emitU8(action | MOUSE_BUTTONS[button]);
+    };
     const reg = new UapsBlockRegistry();
 
     // --- Hats ---
@@ -807,6 +824,37 @@ export function createDefaultUapsRegistry() {
         ctx.emitPushInt(0);
         ctx.emitPushInt(0);
         ctx.emitU8(0x72);
+    }).registerStatement('uiapduino_mouseMove', (b, ctx) => {
+        ctx.requireMouse();
+        ctx.compileInputValue(b, 'X', 40);
+        ctx.compileInputValue(b, 'Y', 0);
+        ctx.emitU8(0x73);
+    }).registerStatement('uiapduino_mouseClick', (b, ctx) => {
+        ctx.requireMouse();
+        ctx.emitPushInt(0);
+        ctx.emitPushInt(0);
+        buttonAction(b, ctx, 8);
+    }).registerStatement('uiapduino_mouseDoubleClick', (b, ctx) => {
+        ctx.requireMouse();
+        ctx.emitPushInt(0);
+        ctx.emitPushInt(0);
+        buttonAction(b, ctx, 16);
+    }).registerStatement('uiapduino_mouseClickDrag', (b, ctx) => {
+        ctx.requireMouse();
+        ctx.compileInputValue(b, 'X', 40);
+        ctx.compileInputValue(b, 'Y', 0);
+        buttonAction(b, ctx, 24);
+    }).registerStatement('uiapduino_mouseScroll', (b, ctx) => {
+        ctx.requireMouse();
+        ctx.compileInputValue(b, 'AMOUNT', 1);
+        ctx.emitPushInt(0);
+        ctx.emitU8(0x74);
+        ctx.emitU8(32);
+    }).registerStatement('uiapduino_mouseRelease', (_b, ctx) => {
+        ctx.requireMouse();
+        ctx.emitPushInt(0);
+        ctx.emitPushInt(0);
+        ctx.emitU8(0x73);
     }).registerStatement('uiapduino_sonarInit', (b, ctx) => {
         ctx.requireSonar();
         ctx.compileInputValue(b, 'TRIG', 7);
@@ -1009,6 +1057,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
             requireBuzzer: () => { requiredFeatures |= BUZZER_REQUIRED; },
             requireServo: () => { requiredFeatures |= SERVO_REQUIRED; },
             requireServoPulse: () => { requiredFeatures |= SERVO_US_REQUIRED; },
+            requireMouse: () => { requiredFeatures |= MOUSE_REQUIRED; },
             requireSonar: () => { requiredFeatures |= SONAR_REQUIRED; },
             requireKeyboard: () => { requiredFeatures |= KEYBOARD_REQUIRED; },
             requireKeyboardBlocks: () => { requiredFeatures |= KEYBOARD_BLOCKS_REQUIRED; },
@@ -1360,6 +1409,48 @@ export class UIAPduinoScratchExtension {
                     text: 'Keyboard すべてのキーを離す',
                 },
                 {
+                    opcode: 'mouseMove',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse X [X] Y [Y] 動かす（HID開発版）',
+                    arguments: {
+                        X: {type: Scratch.ArgumentType.NUMBER, defaultValue: 40},
+                        Y: {type: Scratch.ArgumentType.NUMBER, defaultValue: 0},
+                    },
+                },
+                {
+                    opcode: 'mouseClick',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse [BUTTON] をクリック',
+                    arguments: {BUTTON: {type: Scratch.ArgumentType.STRING, menu: 'mouseButton', defaultValue: 'Left'}},
+                },
+                {
+                    opcode: 'mouseDoubleClick',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse [BUTTON] をダブルクリック',
+                    arguments: {BUTTON: {type: Scratch.ArgumentType.STRING, menu: 'mouseButton', defaultValue: 'Left'}},
+                },
+                {
+                    opcode: 'mouseClickDrag',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse [BUTTON] を押して X [X] Y [Y] ドラッグ',
+                    arguments: {
+                        BUTTON: {type: Scratch.ArgumentType.STRING, menu: 'mouseButton', defaultValue: 'Left'},
+                        X: {type: Scratch.ArgumentType.NUMBER, defaultValue: 40},
+                        Y: {type: Scratch.ArgumentType.NUMBER, defaultValue: 0},
+                    },
+                },
+                {
+                    opcode: 'mouseScroll',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse [AMOUNT] スクロール',
+                    arguments: {AMOUNT: {type: Scratch.ArgumentType.NUMBER, defaultValue: 1}},
+                },
+                {
+                    opcode: 'mouseRelease',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Mouse すべてのボタンを離す',
+                },
+                {
                     opcode: 'sonarInit',
                     blockType: Scratch.BlockType.COMMAND,
                     text: 'HC-SR04 を初期化 Trig [TRIG] Echo [ECHO]',
@@ -1482,6 +1573,7 @@ export class UIAPduinoScratchExtension {
             menus: {
                 keyboardModifier: {acceptReporters: false, items: Object.keys(MODIFIERS)},
                 keyboardSpecial: {acceptReporters: false, items: Object.keys(SPECIAL_KEYS)},
+                mouseButton: {acceptReporters: false, items: Object.keys(MOUSE_BUTTONS)},
                 buzzerNote: {
                     acceptReporters: false,
                     items: BUZZER_NOTES.map(value => ({text: value === '_*' ? '_*（休符）' : value, value})),
@@ -1604,6 +1696,12 @@ export class UIAPduinoScratchExtension {
     keyboardModifier() {}
     keyboardSpecial() {}
     keyboardRelease() {}
+    mouseMove() {}
+    mouseClick() {}
+    mouseDoubleClick() {}
+    mouseClickDrag() {}
+    mouseScroll() {}
+    mouseRelease() {}
     sonarInit() {}
     sonarCm() { return -1; }
     neoSetRgb() {}
