@@ -297,10 +297,10 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install']){
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install','r16Install']){
     test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const release=fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const release=fault==='r16Install'?'R16':fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
         const path=process.env['UAPS_'+release+'_BIN'];
         const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
@@ -576,6 +576,121 @@ for(const release of [14,15]){
         }]};
         if(release===14){
             await assert.rejects(flashRunningHid(bin,()=>{}),/R15以降/);
+            assert.deepEqual(ops,[1]);
+        }else{
+            assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);
+            assert.deepEqual(ops,[1,2,3,4,5]);
+        }
+    });
+}
+
+test('Keyboard coexistence block emits one A usage',()=>{
+    const ext=make();
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    blocks.a={id:'a',opcode:'uiapduino_keyboardTest',inputs:{}};
+    const {binary}=ext.compileWorkspace();
+    assert.equal(binary[5],33);
+    assert.deepEqual([...binary.slice(32,36)],[0x10,0x12,4,0x72]);
+});
+
+for(const [name,flags,usage,ok] of [
+    ['4 KB',33,0xff00,true], ['Buzzer',3,0xff00,true],
+    ['Education sensor',17,0xff00,false],['Servo',9,0xff00,false],
+    ['Keyboard collection',33,0x01,false],
+]){
+    test('R16 selects and uses only vendor WebHID: '+name,async()=>{
+        const image=new Uint8Array(name==='4 KB'?4096:64);image[5]=flags;
+        const ops=[];
+        let response;
+        let reads=0,writes=0;
+        navigator.hid={requestDevice:async({filters})=>{
+            assert.deepEqual(filters,[{vendorId:0x1209,productId:0xd004,usagePage:0xff00}]);
+            return [{
+                vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS HID R16',
+                collections:[{usagePage:usage}], async open(){},async close(){},
+                async sendFeatureReport(id,req){
+                    assert.equal(id,0);
+                    ops.push(req[2]);
+                    response=new Uint8Array(72);response.set(req.slice(0,5));response[2]|=128;
+                    if(req[2]===1)response.set([1,16,1,64,0,48,0,8,0,16,64,17],6);
+                    if(req[2]===2){assert.equal(req[6],flags);assert.equal(req[4],image.length/64);}
+                    if(req[2]===3)assert.equal(req[4],image.length/64-1-writes++);
+                    if(req[2]===4){
+                        assert.equal(req[4],reads++);
+                        response.set(image.subarray(req[4]*64,(req[4]+1)*64),6);
+                    }
+                    new DataView(response.buffer).setUint16(70,crc(response),true);
+                },
+                async receiveFeatureReport(){return new DataView(response.buffer);}
+            }];
+        }};
+        if(ok){
+            assert.match(await flashRunningHid(image,()=>{}),/照合一致・VM開始応答あり/);
+            assert.equal(writes,image.length/64);
+            assert.equal(reads,writes);
+            assert.equal(ops.at(-1),5);
+        }else{
+            await assert.rejects(flashRunningHid(image,()=>{}),/教育版|書込用機器/);
+            assert.deepEqual(ops,usage===0xff00?[1]:[]);
+        }
+    });
+}
+
+test('Keyboard text, nested modifiers, special keys and release compile',()=>{
+    const ext=make();
+    const b=ext.runtime.targets[0].blocks._blocks;
+    const commands={
+        a:{opcode:'uiapduino_keyboardType',inputs:{TEXT:{block:'text'}},next:'ctrl'},
+        text:{opcode:'text',fields:{TEXT:{value:'aZ0!?'}}},
+        ctrl:{opcode:'uiapduino_keyboardModifier',fields:{MOD:{value:'CTRL'}},inputs:{SUBSTACK:{block:'shift'}},next:'outside'},
+        shift:{opcode:'uiapduino_keyboardModifier',fields:{MOD:{value:'Shift'}},inputs:{SUBSTACK:{block:'arrow'}}},
+        arrow:{opcode:'uiapduino_keyboardSpecial',fields:{KEY:{value:'右矢印'}}},
+        outside:{opcode:'uiapduino_keyboardSpecial',fields:{KEY:{value:'Enter'}},next:'release'},
+        release:{opcode:'uiapduino_keyboardRelease'},
+    };
+    delete b.a;
+    for(const [id,block] of Object.entries(commands))b[id]={id,...block};
+    const {binary}=ext.compileWorkspace();
+    assert.equal(binary[5],65);
+    assert.deepEqual([...binary.slice(32,63)],[
+        0x10,0x12,0x04,0x72, 0x12,2,0x12,0x1d,0x72,
+        0x10,0x12,0x27,0x72, 0x12,2,0x12,0x1e,0x72, 0x12,2,0x12,0x38,0x72,
+        0x12,3,0x12,0x4f,0x72, 0x10,0x12,0x28,
+    ]);
+    assert.deepEqual([...binary.slice(63,67)],[0x72,0x10,0x10,0x72]);
+    assert.deepEqual(ext.getInfo().menus.keyboardModifier.items,['CTRL','Shift','Alt','Windows']);
+    const special=ext.getInfo().menus.keyboardSpecial.items;
+    assert.equal(special.length,29);
+    assert.ok(special.includes('PrintScreen') && special.includes('F12'));
+    b.text.fields.TEXT.value='日本語';
+    assert.throws(()=>ext.compileWorkspace(),/対応していない文字/);
+    b.text.fields.TEXT.value='A'.repeat(900);
+    assert.throws(()=>ext.compileWorkspace(),/4 KB/);
+    b.text.opcode='data_variable';
+    assert.throws(()=>ext.compileWorkspace(),/直接入力/);
+});
+
+for(const features of [17,49]){
+    test('Keyboard full blocks capability '+features,async()=>{
+        const bin=new Uint8Array(64);bin[5]=65;
+        const ops=[];
+        let response;
+        navigator.hid={requestDevice:async()=>[{
+            vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS HID R16',
+            collections:[{usagePage:0xff00}],async open(){},async close(){},
+            async sendFeatureReport(_,req){
+                ops.push(req[2]);
+                response=new Uint8Array(72);
+                response.set(req.slice(0,5));response[2]|=128;
+                if(req[2]===1)response.set([1,16,1,64,0,48,0,8,0,16,64,features],6);
+                if(req[2]===2)assert.equal(req[6],65);
+                if(req[2]===4)response.set(bin,6);
+                new DataView(response.buffer).setUint16(70,crc(response),true);
+            },
+            async receiveFeatureReport(){return new DataView(response.buffer);}
+        }]};
+        if(features===17){
+            await assert.rejects(flashRunningHid(bin,()=>{}),/更新版R16/);
             assert.deepEqual(ops,[1]);
         }else{
             assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);

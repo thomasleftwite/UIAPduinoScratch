@@ -44,6 +44,7 @@ SECTIONS
         . = ALIGN(4);
         *(.text)
         *(.text.*)
+        *(.usb_late)
         *(.rodata)
         *(.rodata.*)
         . = ALIGN(4);

@@ -44,8 +44,54 @@ static int write_boot_record(uint8_t committed) {
     return uaps_flash_write_boot_record((const uint8_t *)record);
 }
 
+#ifdef UAPS_KEYBOARD
+enum { KEY_IDLE, KEY_PRESS, KEY_PRESS_SENT, KEY_RELEASE, KEY_RELEASE_SENT };
+static uint8_t keyboard_report[8], keyboard_toggle;
+static volatile uint8_t keyboard_phase;
+
+int hal_key_tap(uint8_t modifiers, uint8_t key) {
+    if (key && (key < 4 || key > 0x65u)) return 1;
+    if (keyboard_phase != KEY_IDLE) return 0;
+    if (!key) {
+        keyboard_phase = KEY_RELEASE;
+        return 1;
+    }
+    keyboard_report[0] = modifiers;
+    keyboard_report[2] = key;
+    asm volatile("" ::: "memory");
+    keyboard_phase = KEY_PRESS;
+    return 1;
+}
+
+static void keyboard_release_on_update(void) {
+    __disable_irq();
+    /* A transmitted press must remain unchanged until its ACK; then release it. */
+    if (keyboard_phase == KEY_PRESS || keyboard_phase == KEY_IDLE)
+        keyboard_phase = KEY_RELEASE;
+    __enable_irq();
+}
+#endif
+
 void usb_handle_user_in_request(struct usb_endpoint *e, uint8_t *buf, int ep,
                                 uint32_t tok, struct rv003usb_internal *usb) {
+#ifdef UAPS_KEYBOARD
+    if (ep == 2) {
+        static const uint8_t release_report[8] = {0};
+        uint8_t phase = keyboard_phase;
+        if (e->toggle_in != keyboard_toggle) {
+            if (phase == KEY_PRESS_SENT) phase = KEY_RELEASE;
+            if (phase == KEY_RELEASE_SENT) phase = KEY_IDLE;
+        }
+        if (phase != KEY_IDLE) {
+            const int press = phase == KEY_PRESS || phase == KEY_PRESS_SENT;
+            keyboard_toggle = e->toggle_in;
+            keyboard_phase = press ? KEY_PRESS_SENT : KEY_RELEASE_SENT;
+            usb_send_data(press ? keyboard_report : release_report, 8, 0, tok);
+            return;
+        }
+        keyboard_phase = KEY_IDLE;
+    }
+#endif
     usb_send_empty(tok);
 }
 
@@ -93,7 +139,9 @@ static int process(void) {
             1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
             (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
             (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
-#ifdef UAPS_SONAR
+#ifdef UAPS_KEYBOARD
+            49
+#elif defined(UAPS_SONAR)
             15
 #elif defined(UAPS_SERVO)
             7
@@ -111,7 +159,13 @@ static int process(void) {
     }
     if (rx[2] == BEGIN) {
         if (!page || page > UAPS_USER_PAGE_COUNT) return 8;
+#ifdef UAPS_KEYBOARD
+        if (rx[6] & ~UAPS_HID_IMAGE_FLAGS) return 8;
+#endif
         boot_window = active = pages = 0;
+#ifdef UAPS_KEYBOARD
+        keyboard_release_on_update();
+#endif
 #ifdef UAPS_BUZZER
         hal_tone_stop_all();
 #endif

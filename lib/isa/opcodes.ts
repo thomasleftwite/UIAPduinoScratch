@@ -942,6 +942,18 @@ export const ISA_OPCODES: OpcodeDef[] = [
     cSemantics: 'push(sonar_distance_cm);',
   },
 
+  {
+    code: 0x72,
+    mnemonic: 'KEY_TAP',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'HIDキーボードで1キーを押下して解放。キー0はすべて解放 (R16)',
+    cSemantics: 'key = pop(); modifiers = pop(); hal_key_tap(modifiers, key);',
+  },
+
   // 0xE0: Future Syscall Extension
   {
     code: 0xE0,

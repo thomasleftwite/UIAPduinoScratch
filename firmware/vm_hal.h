@@ -39,6 +39,9 @@ void    hal_sonar_init(int32_t trig, int32_t echo);
 int32_t hal_sonar_cm(uint8_t task);
 int     hal_sonar_active_task(void);
 #endif
+#ifdef UAPS_KEYBOARD
+int      hal_key_tap(uint8_t modifiers, uint8_t key);
+#endif
 void     hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b);
 void     hal_neo_show(int32_t pin, int32_t count);
 void     hal_neo_clear(void);

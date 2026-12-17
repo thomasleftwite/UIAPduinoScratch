@@ -28,6 +28,7 @@ const Scratch = (typeof globalThis !== 'undefined' && globalThis.Scratch) || {
     },
     BlockType: {
         COMMAND: 'command',
+        CONDITIONAL: 'conditional',
         REPORTER: 'reporter',
         BOOLEAN: 'Boolean',
         HAT: 'hat',
@@ -168,11 +169,44 @@ const SERVO_REQUIRED = 4;
 const SERVO_US_FEATURE = 4;
 const SERVO_US_REQUIRED = 8;
 const SONAR_REQUIRED = 16;
+const KEYBOARD_REQUIRED = 32;
+const KEYBOARD_BLOCKS_REQUIRED = 64;
+const MODIFIERS = Object.freeze({CTRL: 1, Shift: 2, Alt: 4, Windows: 8});
+const SPECIAL_KEYS = Object.freeze({
+    '右矢印': 0x4f, '左矢印': 0x50, '下矢印': 0x51, '上矢印': 0x52,
+    Enter: 0x28, Tab: 0x2b, BS: 0x2a, Del: 0x4c, ESC: 0x29,
+    Home: 0x4a, End: 0x4d, Ins: 0x49, CapsLock: 0x39, NumLock: 0x53,
+    PageUp: 0x4b, PageDown: 0x4e, PrintScreen: 0x46,
+    ...Object.fromEntries(Array.from({length:12}, (_, i) => ['F' + (i + 1), 0x3a + i])),
+});
+
+// Physical key usages for a US keyboard layout, plus Left Shift where needed.
+const TEXT_KEYS = new Map([[32, [0, 0x2c]], [10, [0, 0x28]], [9, [0, 0x2b]]]);
+for (let i = 0; i < 26; i++) {
+    TEXT_KEYS.set(97 + i, [0, 4 + i]);
+    TEXT_KEYS.set(65 + i, [2, 4 + i]);
+}
+for (let i = 0; i < 10; i++) {
+    TEXT_KEYS.set(i === 9 ? 48 : 49 + i, [0, 0x1e + i]);
+    TEXT_KEYS.set([33,64,35,36,37,94,38,42,40,41][i], [2, 0x1e + i]);
+}
+[
+    [45,95,0x2d], [61,43,0x2e], [91,123,0x2f], [93,125,0x30], [92,124,0x31],
+    [59,58,0x33], [39,34,0x34], [96,126,0x35], [44,60,0x36], [46,62,0x37], [47,63,0x38]
+].forEach(([plain,shifted,usage]) => {
+    TEXT_KEYS.set(plain, [0,usage]);
+    TEXT_KEYS.set(shifted, [2,usage]);
+});
+
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BUZZER_NOTES = ['_*', ...Array.from({length:61}, (_, index) =>
     NOTE_NAMES[index % 12] + (2 + Math.floor(index / 12)))];
 
 function userCapacity(layout, release, required) {
+    if ((required & (KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED)) && release !== 16)
+        throw new Error('Keyboard試験にはHID開発版R16が必要です');
+    if (release === 16 && (required & (SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED)))
+        throw new Error('ServoとHC-SR04のプログラムには教育版R15を使ってください');
     if ((required & SONAR_REQUIRED) && release < 15) throw new Error('HC-SR04にはR15以降が必要です');
     if ((required & (SERVO_REQUIRED | SERVO_US_REQUIRED)) && release < 14) throw new Error('ServoにはR14以降が必要です');
     if ((required & BUZZER_REQUIRED) && release < 13) throw new Error('Buzzer PlayにはR13以降が必要です');
@@ -180,10 +214,11 @@ function userCapacity(layout, release, required) {
         if (layout.some(Boolean)) throw new Error('R11の配置情報が不正です');
         return USER_FLASH_BYTES;
     }
-    const expectedFeatures = release >= 15 ? 15
+    const expectedFeatures = release === 16 ? 17 : release >= 15 ? 15
         : release >= 14 ? BUZZER_FEATURE | SERVO_FEATURE
         : release >= 13 ? BUZZER_FEATURE : 0;
     const knownFeatureSet = layout[11] === expectedFeatures ||
+        (release === 16 && layout[11] === 49) ||
         (release === 14 && layout[11] === (expectedFeatures | SERVO_US_FEATURE));
     const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
     const base = view.getUint32(4, true);
@@ -194,6 +229,8 @@ function userCapacity(layout, release, required) {
         !knownFeatureSet || layout.subarray(12).some(Boolean)) throw new Error('Firmwareの配置情報が不正です');
     if ((required & SERVO_US_REQUIRED) && !(layout[11] & SERVO_US_FEATURE))
         throw new Error('パルス幅指定に対応するR14へ更新してください');
+    if ((required & KEYBOARD_BLOCKS_REQUIRED) && layout[11] !== 49)
+        throw new Error('Keyboardブロックに対応する更新版R16を導入してください');
     return bytes;
 }
 
@@ -203,11 +240,13 @@ async function flashRunningHid(binary, status) {
     const filter = { vendorId: 0x1209, productId: 0xd004, usagePage: 0xff00 };
     const devices = await navigator.hid.requestDevice({filters:[filter]});
     const dev = devices[0];
-    const release = Number(/^UIAPduino UAPS R(11|12|13|14|15)$/.exec(dev?.productName || '')?.[1] || 0);
+    const release = dev?.productName === 'UIAPduino UAPS HID R16' ? 16
+        : Number(/^UIAPduino UAPS R(11|12|13|14|15)$/.exec(dev?.productName || '')?.[1] || 0);
     const protocol = release >= 12 ? 12 : release;
     if (devices.length !== 1 || dev.opened || dev.vendorId !== filter.vendorId ||
-        dev.productId !== filter.productId || !protocol)
-        throw new Error('通常モードの UIAPduino UAPS R11〜R15 を選択してください');
+        dev.productId !== filter.productId || !protocol ||
+        (release === 16 && !dev.collections?.some(collection => collection.usagePage === 0xff00)))
+        throw new Error('通常モードの UIAPduino UAPS の書込用機器を選択してください');
     let seq = crypto.getRandomValues(new Uint8Array(1))[0];
     async function request(op, page = 0, payload) {
         const frame = new Uint8Array(72);
@@ -256,13 +295,13 @@ async function flashRunningHid(binary, status) {
     await bounded(dev.open(),'WebHID接続');
     try {
         const layout = await request(1, protocol === 12 ? 1 : 0);
-        const capacity = userCapacity(layout, release, binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED));
+        const capacity = userCapacity(layout, release, binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED));
         if (binary.length > capacity) {
             throw new Error('容量超過。必要 ' + binary.length + ' B、使用可能 ' + capacity +
                 ' B、超過 ' + (binary.length - capacity) + ' B');
         }
         status('VM一時停止・書込中');
-        await request(2,count);
+        await request(2,count,release === 16 ? binary.subarray(5,6) : undefined);
         for (let p=count-1;p>=0;p--) await request(3,p,binary.subarray(p*64,p*64+64));
         status('全ページ照合中');
         for (let p=0;p<count;p++) {
@@ -286,7 +325,9 @@ const R12_SHA256 = '4178ab8fe80154bff056559442c21d899f483fadf754801ff0b03d226e08
 const R13_SHA256 = '8c02ce404e55e1507b710c94e23b56974e370c5d108d43ced6935c8139387b9a';
 const R14_SHA256 = '7eafef20dd73f2567bcf77f2937e437bc437f355310073a30daba586f0991482';
 const R15_SHA256 = '1ffcba77f38b0dbb4023d44d08e8210974bdc0a788726b7b8f3def84bbc3c98b';
+const R16_SHA256 = 'cdb8ca4740aefa776b7607798ffe3a54e2037947561936cae2d09b370c07b62c';
 const firmwareImages = [
+    {bytes: 12288, sha256: R16_SHA256},
     {bytes: 12288, sha256: R15_SHA256},
     {bytes: 12288, sha256: R14_SHA256},
     {bytes: 12288, sha256: R13_SHA256},
@@ -304,7 +345,7 @@ async function installFirmwareImage(status) {
         const steps = document.createElement('ol');
         for (const instruction of [
             'UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBを接続し、ボタンを離します。',
-            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択します。',
+            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択します。',
             '「フラッシュ」を押し、機器一覧から「32V003」を選んで接続します。',
             '照合と起動の結果が表示されるまで、USBケーブルを抜かないでください。',
         ]) {
@@ -323,7 +364,7 @@ async function installFirmwareImage(status) {
         close.textContent = '中止';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択してください。';
+        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択してください。';
         dialog.append(heading, steps, file, start, close, message);
         document.body.append(dialog);
 
@@ -345,7 +386,7 @@ async function installFirmwareImage(status) {
             image = undefined;
             const chosen = file.files[0];
             if (!chosen) {
-                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択してください。';
+                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、R15、またはHID開発版R16のファイル を選択してください。';
                 return;
             }
             message.textContent = 'ファイルを確認中…';
@@ -465,7 +506,7 @@ async function flashBootHid(binary, status, expectedBytes) {
 }
 
 async function flashUserSerial(binary, status) {
-    if (binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED)) throw new Error('このブロック構成は通常WebHIDで書き込んでください');
+    if (binary[5] & (BUZZER_REQUIRED | SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED | KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED)) throw new Error('このブロック構成は通常WebHIDで書き込んでください');
     if (!navigator.serial) throw new Error('WebSerial非対応です');
     const port = await navigator.serial.requestPort();
     await port.open({baudRate: 115200});
@@ -684,6 +725,33 @@ export function createDefaultUapsRegistry() {
         ctx.compileInputValue(b, 'PIN', 5);
         ctx.compileInputValue(b, 'PULSE', 1500);
         ctx.emitU8(0x6f);
+    }).registerStatement('uiapduino_keyboardTest', (_b, ctx) => {
+        ctx.requireKeyboard();
+        ctx.emitPushInt(0);
+        ctx.emitPushInt(4);
+        ctx.emitU8(0x72);
+    }).registerStatement('uiapduino_keyboardType', (b, ctx) => {
+        ctx.requireKeyboardBlocks();
+        for (const char of ctx.getKeyboardText(b)) {
+            const entry = TEXT_KEYS.get(char.codePointAt(0));
+            if (!entry) throw new Error('Keyboard文字列入力に対応していない文字です: ' + char);
+            ctx.emitKey(entry[0], entry[1]);
+            if (ctx.currentOffset() > USER_FLASH_BYTES) throw new Error('Keyboard文字列が4 KB領域に収まりません');
+        }
+    }).registerStatement('uiapduino_keyboardModifier', (b, ctx) => {
+        const name = ctx.getField(b, 'MOD', 'CTRL');
+        if (!Object.hasOwn(MODIFIERS, name)) throw new Error('修飾キーを選択してください');
+        ctx.compileModifiedKeys(b, MODIFIERS[name]);
+    }).registerStatement('uiapduino_keyboardSpecial', (b, ctx) => {
+        const key = ctx.getField(b, 'KEY', 'Enter');
+        if (!Object.hasOwn(SPECIAL_KEYS, key)) throw new Error('特殊キーを選択してください');
+        ctx.requireKeyboardBlocks();
+        ctx.emitKey(0, SPECIAL_KEYS[key]);
+    }).registerStatement('uiapduino_keyboardRelease', (_b, ctx) => {
+        ctx.requireKeyboardBlocks();
+        ctx.emitPushInt(0);
+        ctx.emitPushInt(0);
+        ctx.emitU8(0x72);
     }).registerStatement('uiapduino_sonarInit', (b, ctx) => {
         ctx.requireSonar();
         ctx.compileInputValue(b, 'TRIG', 7);
@@ -853,6 +921,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
     for (const hat of topHats.slice(0, MAX_TASKS)) {
         const code = [];
         const visited = new Set();
+        let keyModifiers = 0;
 
         const ctx = {
             blocks,
@@ -886,6 +955,28 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
             requireServo: () => { requiredFeatures |= SERVO_REQUIRED; },
             requireServoPulse: () => { requiredFeatures |= SERVO_US_REQUIRED; },
             requireSonar: () => { requiredFeatures |= SONAR_REQUIRED; },
+            requireKeyboard: () => { requiredFeatures |= KEYBOARD_REQUIRED; },
+            requireKeyboardBlocks: () => { requiredFeatures |= KEYBOARD_BLOCKS_REQUIRED; },
+            emitKey: (modifiers, usage) => {
+                ctx.emitPushInt(keyModifiers | modifiers);
+                ctx.emitPushInt(usage);
+                ctx.emitU8(0x72);
+            },
+            getKeyboardText: b => {
+                const ref = b.inputs?.TEXT;
+                const id = ref?.block ?? ref?.shadow;
+                if (!id) return String(b.fields?.TEXT?.value ?? '');
+                const node = blocks[id];
+                if (node?.opcode !== 'text')
+                    throw new Error('Keyboardの文字列はブロックの文字欄に直接入力してください');
+                return String(node.fields?.TEXT?.value ?? '').replaceAll(String.fromCharCode(13,10), String.fromCharCode(10));
+            },
+            compileModifiedKeys: (b, mask) => {
+                const previous = keyModifiers;
+                keyModifiers |= mask;
+                try { ctx.compileSubstack(b, 'SUBSTACK'); }
+                finally { keyModifiers = previous; }
+            },
             getNote: b => {
                 const ref = b.inputs?.NOTE;
                 const shadow = blocks[ref?.block ?? ref?.shadow];
@@ -1171,6 +1262,36 @@ export class UIAPduinoScratchExtension {
                     },
                 },
                 {
+                    opcode: 'keyboardTest',
+                    hideFromPalette: true,
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Keyboard試験 «a» を1回入力（HID開発版）',
+                },
+                {
+                    opcode: 'keyboardType',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Keyboard 文字列 [TEXT] を入力する',
+                    arguments: {TEXT: {type: Scratch.ArgumentType.STRING, defaultValue: 'Hello'}},
+                },
+                {
+                    opcode: 'keyboardModifier',
+                    blockType: Scratch.BlockType.CONDITIONAL,
+                    branchCount: 1,
+                    text: 'Keyboard 修飾キー [MOD] を使う',
+                    arguments: {MOD: {type: Scratch.ArgumentType.STRING, menu: 'keyboardModifier', defaultValue: 'Shift'}},
+                },
+                {
+                    opcode: 'keyboardSpecial',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Keyboard 特殊キー [KEY] を押す',
+                    arguments: {KEY: {type: Scratch.ArgumentType.STRING, menu: 'keyboardSpecial', defaultValue: 'Enter'}},
+                },
+                {
+                    opcode: 'keyboardRelease',
+                    blockType: Scratch.BlockType.COMMAND,
+                    text: 'Keyboard すべてのキーを離す',
+                },
+                {
                     opcode: 'sonarInit',
                     blockType: Scratch.BlockType.COMMAND,
                     text: 'HC-SR04 を初期化 Trig [TRIG] Echo [ECHO]',
@@ -1291,6 +1412,8 @@ export class UIAPduinoScratchExtension {
                 },
             ],
             menus: {
+                keyboardModifier: {acceptReporters: false, items: Object.keys(MODIFIERS)},
+                keyboardSpecial: {acceptReporters: false, items: Object.keys(SPECIAL_KEYS)},
                 buzzerNote: {
                     acceptReporters: false,
                     items: BUZZER_NOTES.map(value => ({text: value === '_*' ? '_*（休符）' : value, value})),
@@ -1381,6 +1504,11 @@ export class UIAPduinoScratchExtension {
     buzzerPlay() {}
     servo() {}
     servoPulse() {}
+    keyboardTest() {}
+    keyboardType() {}
+    keyboardModifier() {}
+    keyboardSpecial() {}
+    keyboardRelease() {}
     sonarInit() {}
     sonarCm() { return -1; }
     neoSetRgb() {}

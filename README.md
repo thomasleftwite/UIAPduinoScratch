@@ -2,9 +2,15 @@
 
 [R15 HC-SR04の仕様と実機試験](docs/R15.md) · [R14 Servoの仕様と実機試験](docs/R14.md) · [R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
 
-## R15 HC-SR04を使う
+## HID開発版 R16を使う
 
-1. [R15 Firmware](firmware/UIAPduinoXcratch_R15.bin)を保存し、[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [UIAPduino拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
+1. [R16 Firmware](firmware/UIAPduinoXcratch_R16.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R16対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
+2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR16を選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
+3. 通常モードの「UIAPduino UAPS HID R16」に「ブロックコードを書込み（WebHID）」で転送します。[Keyboard試験SB3](examples/R16_Keyboard_Blocks.sb3)は開始約8秒後に入力するため、転送後は空のメモ帳を選びます。試験後は別コードへ書き換えます。[R16の仕様・実機検証](docs/R16.md)
+
+## 教育版 R15を使う
+
+1. [R15 Firmware](firmware/UIAPduinoXcratch_R15.bin)を保存し、[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [UIAPduino拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c45176735b6a253d5765ab3b222afacec9c238b/xcratch/uiapduino-scratch.mjs) を指定します。
 2. リセットボタンを押したままUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR15のファイルを選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
 3. 通常モードの「UIAPduino UAPS R15」へ「ブロックコードを書込み（WebHID）」で転送します。[D7/D8試験用SB3](examples/R15_HC-SR04_D7_D8.sb3)はスペースキーで転送できます。Echoのタイムアウトは999 cmです。配線前に[基板の入力電圧とピンの条件](docs/R15.md)を確認してください。
 
