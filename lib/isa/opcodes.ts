@@ -918,6 +918,30 @@ export const ISA_OPCODES: OpcodeDef[] = [
     cSemantics: 'pulse_us = pop(); pin = pop(); hal_servo_us(pin, pulse_us);',
   },
 
+  {
+    code: 0x70,
+    mnemonic: 'SONAR_INIT',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'HC-SR04のTrigとEchoを設定 (R15)',
+    cSemantics: 'echo = pop(); trig = pop(); hal_sonar_init(trig, echo);',
+  },
+
+  {
+    code: 0x71,
+    mnemonic: 'SONAR_CM',
+    category: 'peripheral',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 0,
+    stackPush: 1,
+    summary: 'HC-SR04の整数距離cm。タイムアウトは999、無効設定は-1 (R15)',
+    cSemantics: 'push(sonar_distance_cm);',
+  },
+
   // 0xE0: Future Syscall Extension
   {
     code: 0xE0,

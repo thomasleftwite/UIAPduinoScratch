@@ -75,6 +75,9 @@ void usb_handle_hid_get_report_start(struct usb_endpoint *e, int n, uint32_t id)
 }
 
 static uint8_t start_vm(void) {
+#ifdef UAPS_SONAR
+    hal_sonar_reset();
+#endif
     return vm_init(&vm, (const uint8_t *)UAPS_USER_FLASH_BASE, UAPS_USER_FLASH_SIZE) == 0;
 }
 
@@ -90,7 +93,9 @@ static int process(void) {
             1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
             (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
             (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
-#ifdef UAPS_SERVO
+#ifdef UAPS_SONAR
+            15
+#elif defined(UAPS_SERVO)
             7
 #elif defined(UAPS_BUZZER)
             1

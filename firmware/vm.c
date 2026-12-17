@@ -639,6 +639,18 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 t->pc += 1u;
                 break;
 #endif
+#ifdef UAPS_SONAR
+            case OP_SONAR_INIT:
+                if (!pop_pair(t, &a, &b)) return;
+                hal_sonar_init(a, b);
+                t->pc += 1u;
+                break;
+            case OP_SONAR_CM:
+                a = hal_sonar_cm(task_idx);
+                if (a == HAL_SONAR_PENDING || !task_push(t, a)) return;
+                t->pc += 1u;
+                break;
+#endif
             case OP_SYSCALL:
                 if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
                 hal_syscall(code[t->pc + 1u]);
@@ -655,6 +667,14 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
 
 void vm_tick(uaps_vm_t *vm) {
     if (!vm->image || vm->vm_fault != FAULT_NONE) return;
+#ifdef UAPS_SONAR
+    /* Poll the active Echo before other tasks can run timing-critical outputs. */
+    int owner = hal_sonar_active_task();
+    if (owner >= 0) {
+        vm_step_task(vm, (uint8_t)owner);
+        return;
+    }
+#endif
     vm_poll_triggers(vm, hal_millis());
     for (uint8_t n = 0; n < vm->active_tasks; n++) {
         uint8_t idx = (uint8_t)((vm->current_task + n) % vm->active_tasks);
