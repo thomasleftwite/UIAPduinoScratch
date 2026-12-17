@@ -106,6 +106,8 @@ typedef enum {
     OP_UART_PRINT_INT   = 0x6D, /* 1B: デバッグシリアルへ整数値を送信 */
     OP_SERVO            = 0x6E, /* 1B: Servo位置 (pin, degrees) */
     OP_SERVO_US         = 0x6F, /* 1B: Servoパルス幅 (pin, pulseUs) */
+    OP_SONAR_INIT       = 0x70, /* (Trig GPIO, Echo GPIO) */
+    OP_SONAR_CM         = 0x71, /* ( -> integer cm; 999 timeout, -1 invalid) */
     OP_SYSCALL          = 0xE0, /* 2B: 将来拡張用システムコールフック (HID / OLED / KV 等) */
 } uaps_opcode_t;
 

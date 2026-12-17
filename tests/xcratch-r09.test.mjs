@@ -297,10 +297,10 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install']){
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install']){
     test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const release=fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const release=fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
         const path=process.env['UAPS_'+release+'_BIN'];
         const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
@@ -540,6 +540,46 @@ for (const [release,features,required,success] of [
         }else{
             await assert.rejects(flashRunningHid(bin,()=>{}),/R14以降|配置情報が不正|パルス幅指定に対応/);
             assert.deepEqual(ops,[1]);
+        }
+    });
+}
+
+test('HC-SR04 init and distance compile with the R15 requirement',()=>{
+    const ext=make();
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    blocks.a={id:'a',opcode:'uiapduino_sonarInit',inputs:{},next:'result'};
+    blocks.result={id:'result',opcode:'data_setvariableto',fields:{VARIABLE:{value:'distance'}},inputs:{VALUE:{block:'distance'}}};
+    blocks.distance={id:'distance',opcode:'uiapduino_sonarCm',inputs:{}};
+    const {binary}=ext.compileWorkspace();
+    assert.equal(binary[5],17);
+    assert.deepEqual([...binary.slice(32,38)],[0x12,7,0x12,8,0x70,0x71]);
+});
+
+for(const release of [14,15]){
+    test('HC-SR04 feature check R'+release,async()=>{
+        const bin=new Uint8Array(64);bin[5]=17;
+        const ops=[];
+        let response;
+        navigator.hid={requestDevice:async()=>[{
+            vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS R'+release,
+            async open(){},async close(){},
+            async sendFeatureReport(_,req){
+                ops.push(req[2]);
+                response=new Uint8Array(72);
+                response.set(req.slice(0,5));response[2]|=128;
+                if(req[2]===1)
+                    response.set([1,release,1,64,0,48,0,8,0,16,64,release===15?15:7],6);
+                if(req[2]===4)response.set(bin,6);
+                new DataView(response.buffer).setUint16(70,crc(response),true);
+            },
+            async receiveFeatureReport(){return new DataView(response.buffer);}
+        }]};
+        if(release===14){
+            await assert.rejects(flashRunningHid(bin,()=>{}),/R15以降/);
+            assert.deepEqual(ops,[1]);
+        }else{
+            assert.match(await flashRunningHid(bin,()=>{}),/照合一致/);
+            assert.deepEqual(ops,[1,2,3,4,5]);
         }
     });
 }

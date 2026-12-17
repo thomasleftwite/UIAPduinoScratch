@@ -440,6 +440,80 @@ void hal_servo_stop_all(void) {
 }
 #endif
 
+#ifdef UAPS_SONAR
+enum { SONAR_IDLE, SONAR_RISING, SONAR_FALLING };
+enum {
+    SONAR_US_PER_CM = 58u,
+    SONAR_MAX_ECHO_US = 400u * SONAR_US_PER_CM,
+    SONAR_RISE_TIMEOUT_US = 3000u,
+    SONAR_TIMEOUT_CM = 999
+};
+static uint32_t sonar_trigger_us, sonar_rise_us;
+static uint8_t sonar_trig, sonar_echo, sonar_phase, sonar_owner, sonar_recent;
+
+void hal_sonar_reset(void) {
+    sonar_trig = 0xffu;
+    sonar_phase = SONAR_IDLE;
+    sonar_recent = 0;
+}
+
+void hal_sonar_init(int32_t trig, int32_t echo) {
+    sonar_trig = 0xffu;
+    sonar_phase = SONAR_IDLE;
+    if ((uint32_t)trig >= 12u || (uint32_t)echo >= 12u || trig == echo ||
+        trig == 6 || trig == 11 || echo == 6 || echo == 11) return;
+    sonar_trig = (uint8_t)trig;
+    sonar_echo = (uint8_t)echo;
+    const uaps_pin_hw_t *output = &g_pin_map[trig];
+    output->port->BCR = 1u << output->pin_bit;
+    hal_pin_mode(trig, HAL_PIN_OUTPUT);
+    hal_pin_mode(echo, HAL_PIN_INPUT);
+}
+
+int hal_sonar_active_task(void) {
+    return sonar_phase == SONAR_IDLE ? -1 : (int)sonar_owner;
+}
+
+int32_t hal_sonar_cm(uint8_t task) {
+    if (sonar_trig == 0xffu) return -1;
+    uint32_t now = hal_micros();
+    uint32_t age = now - sonar_trigger_us;
+    if (sonar_phase == SONAR_IDLE) {
+        if (sonar_recent && age < 60000u) return HAL_SONAR_PENDING;
+        if (hal_digital_read(sonar_echo)) return SONAR_TIMEOUT_CM;
+        hal_digital_write(sonar_trig, 1);
+        Delay_Us(10);
+        hal_digital_write(sonar_trig, 0);
+        sonar_trigger_us = hal_micros();
+        sonar_recent = 1;
+        sonar_owner = task;
+        sonar_phase = SONAR_RISING;
+    } else if (sonar_phase == SONAR_RISING) {
+        if (age >= SONAR_RISE_TIMEOUT_US) {
+            sonar_phase = SONAR_IDLE;
+            return SONAR_TIMEOUT_CM;
+        }
+        if (hal_digital_read(sonar_echo)) {
+            sonar_rise_us = now;
+            sonar_phase = SONAR_FALLING;
+        }
+    } else {
+        uint32_t width = now - sonar_rise_us;
+        int32_t high = hal_digital_read(sonar_echo);
+        if (width > SONAR_MAX_ECHO_US || (high && width == SONAR_MAX_ECHO_US)) {
+            sonar_phase = SONAR_IDLE;
+            return SONAR_TIMEOUT_CM;
+        }
+        if (!high) {
+            sonar_phase = SONAR_IDLE;
+            if (width < 2u * SONAR_US_PER_CM) return -1;
+            return (int32_t)((width + SONAR_US_PER_CM / 2u) / SONAR_US_PER_CM);
+        }
+    }
+    return HAL_SONAR_PENDING;
+}
+#endif
+
 /* --- WS2812B 800kHz NeoPixel Driver (48MHz cycle-exact) --- */
 void hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b) {
     if (index < 0 || index >= (int32_t)UAPS_MAX_NEOPIXELS) return;

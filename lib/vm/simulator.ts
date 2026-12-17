@@ -97,6 +97,7 @@ export class UapsVmSimulator {
   private totalInstructions = 0;
   private currentTask = 0;
   private vmFault: string | null = null;
+  private sonarConfigured = false;
   public running = false;
 
   constructor() {
@@ -104,6 +105,7 @@ export class UapsVmSimulator {
   }
 
   public resetHardware() {
+    this.sonarConfigured = false;
     this.pins = Array.from({length: 12}, (_, i) => ({
       logicalId: i,
       mode: 0,
@@ -801,6 +803,21 @@ export class UapsVmSimulator {
             const pulse = Math.max(500, Math.min(2500, requested));
             this.uartLog = [...this.uartLog.slice(-19), `[SERVO] pin=${pin} ${pulse}us`];
           }
+          t.pc += 1;
+          break;
+        }
+        case 0x70: { // SONAR_INIT
+          const echo = this.pop(t);
+          const trig = this.pop(t);
+          if (echo === null || trig === null) return;
+          const valid = (pin: number) => pin >= 0 && pin < 12 && pin !== 6 && pin !== 11;
+          this.sonarConfigured = trig !== echo && valid(trig) && valid(echo);
+          t.pc += 1;
+          break;
+        }
+        case 0x71: { // SONAR_CM
+          // The workbench has no simulated Echo source.
+          if (!this.push(t, this.sonarConfigured ? 999 : -1)) return;
           t.pc += 1;
           break;
         }
