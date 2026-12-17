@@ -821,6 +821,14 @@ export class UapsVmSimulator {
           t.pc += 1;
           break;
         }
+        case 0x72: { // KEY_TAP
+          const key = this.pop(t);
+          const modifiers = this.pop(t);
+          if (key === null || modifiers === null) return;
+          this.uartLog = [...this.uartLog.slice(-19), `[KEY_TAP] modifiers=${modifiers} key=${key}`];
+          t.pc += 1;
+          break;
+        }
         case 0xe0: // SYSCALL
           if (t.pc + 2 > this.codeSize) { t.state = 'FAULT'; t.fault = 'FAULT_BAD_JUMP'; return; }
           t.pc += 2;

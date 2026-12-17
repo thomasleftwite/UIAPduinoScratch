@@ -21,6 +21,9 @@
     UAPS_USER_FLASH_BASE % UAPS_FLASH_PAGE_SIZE
 #error Invalid UAPS user Flash boundary
 #endif
+#ifdef UAPS_KEYBOARD
+#define UAPS_HID_IMAGE_FLAGS 0x63u
+#endif
 #define UAPS_HEADER_SIZE      32u
 
 #define UAPS_MAX_TASKS        4u
@@ -108,6 +111,7 @@ typedef enum {
     OP_SERVO_US         = 0x6F, /* 1B: Servoパルス幅 (pin, pulseUs) */
     OP_SONAR_INIT       = 0x70, /* (Trig GPIO, Echo GPIO) */
     OP_SONAR_CM         = 0x71, /* ( -> integer cm; 999 timeout, -1 invalid) */
+    OP_KEY_TAP          = 0x72, /* R16 Keyboard: (modifier mask, key usage; 0 releases all) */
     OP_SYSCALL          = 0xE0, /* 2B: 将来拡張用システムコールフック (HID / OLED / KV 等) */
 } uaps_opcode_t;
 

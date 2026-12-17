@@ -97,6 +97,9 @@ int vm_validate_image(const uint8_t *image, uint16_t max_len) {
         return -1;
     }
     if (image[4] != UAPS_ISA_VERSION) return -1;
+#ifdef UAPS_KEYBOARD
+    if (image[5] & ~UAPS_HID_IMAGE_FLAGS) return -1;
+#endif
 
     uint16_t code_size = read_u16_le(&image[6]);
     if (code_size < UAPS_HEADER_SIZE || code_size > max_len) return -1;
@@ -650,6 +653,17 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                 if (a == HAL_SONAR_PENDING || !task_push(t, a)) return;
                 t->pc += 1u;
                 break;
+#endif
+#ifdef UAPS_KEYBOARD
+            case OP_KEY_TAP:
+                if (!pop_pair(t, &a, &b)) return;
+                if (!hal_key_tap((uint8_t)a, (uint8_t)b)) {
+                    task_push(t, a);
+                    task_push(t, b);
+                    return;
+                }
+                t->pc += 1u;
+                return;
 #endif
             case OP_SYSCALL:
                 if (t->pc + 2u > vm->code_size) { t->state = TASK_FAULT; t->fault = FAULT_BAD_JUMP; return; }
