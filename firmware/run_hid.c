@@ -45,9 +45,69 @@ static int write_boot_record(uint8_t committed) {
 }
 
 #ifdef UAPS_KEYBOARD
-enum { KEY_IDLE, KEY_PRESS, KEY_PRESS_SENT, KEY_RELEASE, KEY_RELEASE_SENT };
+enum { KEY_IDLE, KEY_PRESS, KEY_PRESS_SENT, KEY_RELEASE, KEY_RELEASE_SENT, MOUSE_MOVE, MOUSE_MOVE_SENT };
 static uint8_t keyboard_report[8], keyboard_toggle;
 static volatile uint8_t keyboard_phase;
+
+#ifdef UAPS_MOUSE
+static uint8_t mouse_report[5];
+static uint8_t mouse_next, mouse_second_button, mouse_drag_x, mouse_drag_y;
+enum { MOUSE_DONE, MOUSE_UP, MOUSE_DRAG, MOUSE_SECOND_UP, MOUSE_SECOND_DOWN };
+
+static uint8_t mouse_axis(int32_t position) {
+    if (position < -127) position = -127;
+    if (position > 127) position = 127;
+    return (uint8_t)position;
+}
+
+int hal_mouse_action(uint8_t action, int32_t x, int32_t y) {
+    if (keyboard_phase != KEY_IDLE) return 0;
+    uint8_t kind = action & 0xf8u;
+    uint8_t button = action & 7u;
+    mouse_report[0] = 2;
+    mouse_report[1] = (kind == 8 || kind == 16 || kind == 24) ? button : 0;
+    mouse_report[2] = kind == 0 ? mouse_axis(x) : 0;
+    mouse_report[3] = kind == 0 ? mouse_axis(y) : 0;
+    mouse_report[4] = kind == 32 ? mouse_axis(x) : 0;
+    mouse_next = MOUSE_DONE;
+    if (kind == 8) mouse_next = MOUSE_UP;
+    if (kind == 16) {
+        mouse_second_button = button;
+        mouse_next = MOUSE_SECOND_UP;
+    }
+    if (kind == 24) {
+        mouse_drag_x = mouse_axis(x);
+        mouse_drag_y = mouse_axis(y);
+        mouse_next = MOUSE_DRAG;
+    }
+    asm volatile("" ::: "memory");
+    keyboard_phase = MOUSE_MOVE;
+    return 1;
+}
+
+/* Advance only after an ACK. Retries keep the same report and DATA toggle. */
+static uint8_t mouse_after_ack(void) {
+    switch (mouse_next) {
+        case MOUSE_DRAG:
+            mouse_report[2] = mouse_drag_x;
+            mouse_report[3] = mouse_drag_y;
+            mouse_next = MOUSE_UP;
+            break;
+        case MOUSE_SECOND_DOWN:
+            mouse_report[1] = mouse_second_button;
+            mouse_next = MOUSE_UP;
+            break;
+        case MOUSE_UP:
+        case MOUSE_SECOND_UP:
+            mouse_report[1] = mouse_report[2] = mouse_report[3] = mouse_report[4] = 0;
+            mouse_next = mouse_next == MOUSE_SECOND_UP ? MOUSE_SECOND_DOWN : MOUSE_DONE;
+            break;
+        default:
+            return KEY_IDLE;
+    }
+    return MOUSE_MOVE;
+}
+#endif
 
 int hal_key_tap(uint8_t modifiers, uint8_t key) {
     if (key && (key < 4 || key > 0x65u)) return 1;
@@ -56,7 +116,12 @@ int hal_key_tap(uint8_t modifiers, uint8_t key) {
         keyboard_phase = KEY_RELEASE;
         return 1;
     }
+#ifdef UAPS_MOUSE
+    keyboard_report[0] = 1;
+    keyboard_report[1] = modifiers;
+#else
     keyboard_report[0] = modifiers;
+#endif
     keyboard_report[2] = key;
     asm volatile("" ::: "memory");
     keyboard_phase = KEY_PRESS;
@@ -66,8 +131,15 @@ int hal_key_tap(uint8_t modifiers, uint8_t key) {
 static void keyboard_release_on_update(void) {
     __disable_irq();
     /* A transmitted press must remain unchanged until its ACK; then release it. */
-    if (keyboard_phase == KEY_PRESS || keyboard_phase == KEY_IDLE)
-        keyboard_phase = KEY_RELEASE;
+#ifdef UAPS_MOUSE
+    if (keyboard_phase == MOUSE_MOVE_SENT)
+        mouse_next = mouse_report[1] ? MOUSE_UP : MOUSE_DONE;
+#endif
+    if (keyboard_phase == KEY_PRESS || keyboard_phase == KEY_IDLE
+#ifdef UAPS_MOUSE
+        || keyboard_phase == MOUSE_MOVE
+#endif
+    ) keyboard_phase = KEY_RELEASE;
     __enable_irq();
 }
 #endif
@@ -76,12 +148,27 @@ void usb_handle_user_in_request(struct usb_endpoint *e, uint8_t *buf, int ep,
                                 uint32_t tok, struct rv003usb_internal *usb) {
 #ifdef UAPS_KEYBOARD
     if (ep == 2) {
+#ifdef UAPS_MOUSE
+        static const uint8_t release_report[8] = {1};
+#else
         static const uint8_t release_report[8] = {0};
+#endif
         uint8_t phase = keyboard_phase;
         if (e->toggle_in != keyboard_toggle) {
             if (phase == KEY_PRESS_SENT) phase = KEY_RELEASE;
             if (phase == KEY_RELEASE_SENT) phase = KEY_IDLE;
+#ifdef UAPS_MOUSE
+            if (phase == MOUSE_MOVE_SENT) phase = mouse_after_ack();
+#endif
         }
+#ifdef UAPS_MOUSE
+        if (phase == MOUSE_MOVE || phase == MOUSE_MOVE_SENT) {
+            keyboard_toggle = e->toggle_in;
+            keyboard_phase = MOUSE_MOVE_SENT;
+            usb_send_data(mouse_report, sizeof(mouse_report), 0, tok);
+            return;
+        }
+#endif
         if (phase != KEY_IDLE) {
             const int press = phase == KEY_PRESS || phase == KEY_PRESS_SENT;
             keyboard_toggle = e->toggle_in;
@@ -139,7 +226,9 @@ static int process(void) {
             1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
             (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
             (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
-#ifdef UAPS_KEYBOARD
+#ifdef UAPS_MOUSE
+            241
+#elif defined(UAPS_KEYBOARD)
             49
 #elif defined(UAPS_SONAR)
             15

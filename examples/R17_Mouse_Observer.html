@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>R17 Mouse 実機確認</title>
+<style>
+body { font: 16px system-ui, sans-serif; margin: 2em; }
+#pad { background: #e8f2ff; border: 2px solid #4878ab; height: 310px; display: grid; place-items: center; user-select: none; }
+#log { white-space: pre-wrap; font: 14px monospace; }
+</style>
+<h1>R17 Mouse 実機確認</h1>
+<p>試験用SB3を書き込んだら、12秒以内にこの画面を表示し、青い枠の中央にポインターを置きます。</p>
+<div id="pad">ポインターをこの枠の中央へ</div>
+<pre id="log" aria-live="polite"></pre>
+<script>
+const pad = document.getElementById('pad');
+const log = document.getElementById('log');
+const names = ['Left', 'Center', 'Right'];
+let lastScroll = null;
+let checkedRelease = false;
+function record(line) { log.textContent += line + '\n'; }
+for (const type of ['mousedown', 'mouseup', 'dblclick', 'mousemove', 'wheel', 'auxclick', 'contextmenu']) {
+    pad.addEventListener(type, event => {
+        if (type === 'mousemove') {
+            if (lastScroll !== null && performance.now() - lastScroll >= 1500 && !checkedRelease) {
+                record('解放後の移動 buttons=' + event.buttons);
+                checkedRelease = true;
+            } else if (event.buttons) {
+                record('ドラッグ中 buttons=' + event.buttons + ' Δ' + event.movementX + ',' + event.movementY);
+            }
+        } else if (type === 'wheel') {
+            record(event.deltaY > 0 ? 'スクロール 下' : 'スクロール 上');
+            if (event.deltaY < 0) lastScroll = performance.now();
+        } else if (type !== 'auxclick' && type !== 'contextmenu') {
+            const labels = {mousedown: '押下', mouseup: '解放', dblclick: 'ダブルクリック'};
+            record(names[event.button] + ' ' + labels[type] + ' buttons=' + event.buttons);
+        }
+        event.preventDefault();
+    }, {passive: false});
+}
+</script>
+</html>
