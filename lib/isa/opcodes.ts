@@ -978,6 +978,40 @@ export const ISA_OPCODES: OpcodeDef[] = [
     cSemantics: 'y = pop(); x = pop(); hal_mouse_action(op_u8, x, y);',
   },
 
+  {
+    code: 0x75,
+    mnemonic: 'SPI_INIT',
+    category: 'extension',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 2,
+    stackPush: 0,
+    summary: 'R18のSPI1をD7/D8/D9、指定Hzとモードで初期化',
+    cSemantics: 'mode = pop(); hz = pop(); hal_spi_init(hz, mode);',
+  },
+  {
+    code: 0x76,
+    mnemonic: 'SPI_WRITE',
+    category: 'extension',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 1,
+    stackPush: 0,
+    summary: 'R18のSPI1で下位8ビットを送信',
+    cSemantics: 'hal_spi_exchange(pop());',
+  },
+  {
+    code: 0x77,
+    mnemonic: 'SPI_READ',
+    category: 'extension',
+    operandType: 'none',
+    sizeBytes: 1,
+    stackPop: 0,
+    stackPush: 1,
+    summary: 'R18のSPI1で0xffを送信し、受信バイトまたは-1を返す',
+    cSemantics: 'push(hal_spi_exchange(0xff));',
+  },
+
   // 0xE0: Future Syscall Extension
   {
     code: 0xE0,

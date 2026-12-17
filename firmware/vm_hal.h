@@ -4,6 +4,15 @@
 
 #include <stdint.h>
 
+/* R18 fits by placing selected functions before the fixed startup vector. */
+#ifdef UAPS_SPI
+#define UAPS_EARLY_FN __attribute__((noinline, section(".uaps_early")))
+#define UAPS_EARLY_USB __attribute__((section(".uaps_early.usb")))
+#else
+#define UAPS_EARLY_FN
+#define UAPS_EARLY_USB __attribute__((section(".usb_late")))
+#endif
+
 typedef enum {
     HAL_PIN_INPUT        = 0,
     HAL_PIN_OUTPUT       = 1,
@@ -44,6 +53,11 @@ int      hal_key_tap(uint8_t modifiers, uint8_t key);
 #endif
 #ifdef UAPS_MOUSE
 int      hal_mouse_action(uint8_t action, int32_t x, int32_t y);
+#endif
+#ifdef UAPS_SPI
+void     hal_spi_init(int32_t hz, int32_t mode);
+int32_t  hal_spi_exchange(int32_t byte);
+void     hal_spi_stop(void);
 #endif
 void     hal_neo_set(int32_t index, int32_t r, int32_t g, int32_t b);
 void     hal_neo_show(int32_t pin, int32_t count);

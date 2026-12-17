@@ -75,7 +75,7 @@ static int task_jump_rel(uaps_vm_t *vm, uaps_task_t *t) {
     return 1;
 }
 
-uint16_t vm_crc16_ccitt(const uint8_t *data, uint16_t len) {
+UAPS_EARLY_FN uint16_t vm_crc16_ccitt(const uint8_t *data, uint16_t len) {
     uint16_t crc = 0xFFFFu;
     for (uint16_t i = 0; i < len; i++) {
         crc ^= (uint16_t)data[i] << 8;
@@ -99,6 +99,9 @@ int vm_validate_image(const uint8_t *image, uint16_t max_len) {
     if (image[4] != UAPS_ISA_VERSION) return -1;
 #ifdef UAPS_KEYBOARD
     if (image[5] & ~UAPS_HID_IMAGE_FLAGS) return -1;
+#ifdef UAPS_SPI
+    if ((image[5] & UAPS_SPI_IMAGE_FLAG) && image[UAPS_SPI_IMAGE_OFFSET] != UAPS_SPI_IMAGE_MARKER) return -1;
+#endif
 #endif
 
     uint16_t code_size = read_u16_le(&image[6]);
@@ -251,6 +254,9 @@ static int neo_bus_ready(void) {
 }
 #endif
 
+#ifdef UAPS_SPI
+__attribute__((optimize("no-jump-tables")))
+#endif
 __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
     if (task_idx >= vm->active_tasks) return;
     uaps_task_t *t = &vm->tasks[task_idx];
@@ -680,6 +686,21 @@ __attribute__((noinline)) void vm_step_task(uaps_vm_t *vm, uint8_t task_idx) {
                     return;
                 }
                 t->pc += op == OP_MOUSE_ACTION ? 2u : 1u;
+                return;
+#endif
+#ifdef UAPS_SPI
+            case OP_SPI_INIT:
+                if (!pop_pair(t, &a, &b)) return;
+                hal_spi_init(a, b);
+                ++t->pc;
+                break;
+            case OP_SPI_WRITE:
+            case OP_SPI_READ:
+                a = 255;
+                if (op == OP_SPI_WRITE && !task_pop(t, &a)) return;
+                a = hal_spi_exchange(a);
+                if (op == OP_SPI_READ && !task_push(t, a)) return;
+                ++t->pc;
                 return;
 #endif
             case OP_SYSCALL:

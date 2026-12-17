@@ -98,6 +98,7 @@ export class UapsVmSimulator {
   private currentTask = 0;
   private vmFault: string | null = null;
   private sonarConfigured = false;
+  private spiConfigured = false;
   public running = false;
 
   constructor() {
@@ -106,6 +107,7 @@ export class UapsVmSimulator {
 
   public resetHardware() {
     this.sonarConfigured = false;
+    this.spiConfigured = false;
     this.pins = Array.from({length: 12}, (_, i) => ({
       logicalId: i,
       mode: 0,
@@ -845,6 +847,28 @@ export class UapsVmSimulator {
           t.pc += op === 0x74 ? 2 : 1;
           break;
         }
+        case 0x75: { // SPI_INIT
+          const mode = this.pop(t);
+          const hz = this.pop(t);
+          if (mode === null || hz === null) return;
+          this.spiConfigured = hz >= 187500 && hz <= 6000000 && mode >= 0 && mode <= 3;
+          t.pc += 1;
+          break;
+        }
+        case 0x76: { // SPI_WRITE
+          const byte = this.pop(t);
+          if (byte === null) return;
+          if (this.spiConfigured) {
+            this.uartLog = [...this.uartLog.slice(-19), `[SPI_WRITE] byte=${byte & 0xff}`];
+          }
+          t.pc += 1;
+          break;
+        }
+        case 0x77: // SPI_READ
+          // The workbench has no SPI peripheral. A configured bus reads idle-high.
+          if (!this.push(t, this.spiConfigured ? 255 : -1)) return;
+          t.pc += 1;
+          break;
         case 0xe0: // SYSCALL
           if (t.pc + 2 > this.codeSize) { t.state = 'FAULT'; t.fault = 'FAULT_BAD_JUMP'; return; }
           t.pc += 2;
