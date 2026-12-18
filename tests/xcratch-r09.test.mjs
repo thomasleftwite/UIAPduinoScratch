@@ -665,7 +665,7 @@ test('Keyboard text, nested modifiers, special keys and release compile',()=>{
     b.text.fields.TEXT.value='日本語';
     assert.throws(()=>ext.compileWorkspace(),/対応していない文字/);
     b.text.fields.TEXT.value='A'.repeat(900);
-    assert.throws(()=>ext.compileWorkspace(),/4 KB/);
+    assert.throws(()=>ext.compileWorkspace(),/容量超過.*上限 4096 B.*uiapduino_keyboardType/);
     b.text.opcode='data_variable';
     assert.throws(()=>ext.compileWorkspace(),/直接入力/);
 });
