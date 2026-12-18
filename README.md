@@ -6,8 +6,8 @@
 
 | 版 | 用途 | Xcratch拡張 | Firmware |
 | --- | --- | --- | --- |
-| **電子工作版 R15** | Servo・HC-SR04を使う電子工作。Buzzer・NeoPixelにも対応。 | [R15固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c45176735b6a253d5765ab3b222afacec9c238b/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R15.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/1c45176735b6a253d5765ab3b222afacec9c238b/firmware/UIAPduinoXcratch_R15.bin) |
-| **HID開発版 R18** | USB Keyboard・MouseやSPIを使う機器開発。Buzzer・NeoPixelにも対応。 | [R18固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@c845909e3d343be2870e4b03f8fc48050ec124a0/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R18.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/7496d2e2dda17ae73b96a0d080d8edc8efb44b03/firmware/UIAPduinoXcratch_R18.bin) |
+| **電子工作版 R15** | Servo・HC-SR04を使う電子工作。Buzzer・NeoPixelにも対応。 | [R15固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@08ce229b8885f4309063be230a998e17740de6c2/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R15.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/1c45176735b6a253d5765ab3b222afacec9c238b/firmware/UIAPduinoXcratch_R15.bin) |
+| **HID開発版 R18** | USB Keyboard・MouseやSPIを使う機器開発。Buzzer・NeoPixelにも対応。 | [R18固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c77f639c019adfd55344e2baa68fa1693e15197/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R18.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/7496d2e2dda17ae73b96a0d080d8edc8efb44b03/firmware/UIAPduinoXcratch_R18.bin) |
 
 どちらもブロックコード領域は4,096 Bです。ServoまたはHC-SR04を使うプロジェクトには電子工作版、Keyboard・Mouse・SPIを使うプロジェクトにはHID開発版を選びます。[ブロック機能一覧](#ブロック機能一覧)
 
@@ -19,9 +19,13 @@
 4. UIAPduinoカテゴリの「ファームウェアをフラッシュ」をクリックします。画面の手順どおりに保存した `.bin` を選び、「フラッシュ」を押して「32V003」を選択します。**12,288 B 照合一致**を確認します。
 5. USBを抜き、リセットボタンを押さずに接続し直します。ブロックコードを転送するときは、電子工作版なら `UIAPduino UAPS R15`、HID開発版なら `UIAPduino UAPS HID R18` を選びます。
 
+R15またはR18を導入済みの場合は、手順2で該当する固定版URLの拡張を読み込みます。Firmwareの再フラッシュは不要です。
+
 ## ブロックコードの使い方
 
 Xcratchで試験用SB3を開くか、「UIAPduino が起動・リセットされたとき」などの開始ブロックの下に処理を組みます。書き込むときは「ブロックコードを書込み（WebHID）」をクリックし、通常モードの機器を選択します。サンプルにスペースキーの転送スクリプトがある場合は、ステージをクリックしてからスペースキーでも転送できます。「照合一致・VM開始応答あり」が表示されると実機が新しいコードを実行します。
+
+「変換完了 3,620 / 4,096 B」は、実機向けのコードを変換した後のサイズです。「照合一致・VM開始応答あり」は転送後の結果です。4,096 Bの上限に含まれるのは、生成されたバイトコードとヘッダーです。直列512個での打ち切りは廃止しました。容量超過、循環、接続先の欠落、未対応ブロックがあると、機器選択の前に「書込中止」を表示します。
 
 ### 電子工作版 R15のサンプル
 

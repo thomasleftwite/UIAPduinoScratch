@@ -828,7 +828,6 @@ export function createDefaultUapsRegistry() {
             const entry = TEXT_KEYS.get(char.codePointAt(0));
             if (!entry) throw new Error('Keyboard文字列入力に対応していない文字です: ' + char);
             ctx.emitKey(entry[0], entry[1]);
-            if (ctx.currentOffset() > USER_FLASH_BYTES) throw new Error('Keyboard文字列が4 KB領域に収まりません');
         }
     }).registerStatement('uiapduino_keyboardModifier', (b, ctx) => {
         const name = ctx.getField(b, 'MOD', 'CTRL');
@@ -1029,7 +1028,7 @@ export function createDefaultUapsRegistry() {
  * Generic 5-Node Blockly AST Transpiler
  * Walks Scratch VM target.blocks._blocks directly.
  */
-export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegistry()) {
+export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegistry(), owners = new Map()) {
     const warnings = [];
     const vars = new Map();
     const broadcasts = new Map();
@@ -1050,31 +1049,68 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
         return idx;
     };
 
-    const topHats = Object.values(blocks).filter((b) => (!b.parent || b.topLevel) && registry.hats.has(b.opcode));
+    const topHats = Object.entries(blocks).filter(([, b]) =>
+        (!b.parent || b.topLevel) && registry.hats.has(b.opcode));
     if (topHats.length > MAX_TASKS) throw new Error("開始ブロックは4個までです");
     const tasks = [];
     let requiredFeatures = 0;
 
-    for (const hat of topHats.slice(0, MAX_TASKS)) {
+    const describe = (id) => {
+        const owner = owners.get(id);
+        const block = Object.hasOwn(blocks, id) ? blocks[id] : null;
+        return (owner ? owner + ' / ' : '') + (block?.opcode ? block.opcode + ' [' + id + ']' : '[' + id + ']');
+    };
+    let rawSize = HEADER_SIZE;
+
+    for (const [hatId, hat] of topHats) {
         const code = [];
-        const visited = new Set();
+        const active = new Set();
+        let currentId = hatId;
+
+        const emit = (...bytes) => {
+            rawSize += bytes.length;
+            if (rawSize > USER_FLASH_BYTES)
+                throw new Error('容量超過。変換途中で ' + rawSize + ' B、上限 ' + USER_FLASH_BYTES +
+                    ' B（' + describe(currentId) + '）');
+            code.push(...bytes);
+        };
+
+        const withBlock = (id, fn, sourceId = currentId) => {
+            if (active.has(id))
+                throw new Error('ブロックの接続が循環しています（' + describe(id) + '）');
+            if (!Object.hasOwn(blocks, id) || !blocks[id])
+                throw new Error('接続先のブロックが見つかりません（' + describe(sourceId) + ' → ' + describe(id) + '）');
+            const block = blocks[id];
+            for (const ref of Object.values(block.inputs || {})) {
+                const inputId = ref?.block ?? ref?.shadow;
+                if (inputId && (!Object.hasOwn(blocks, inputId) || !blocks[inputId]))
+                    throw new Error('入力先のブロックが見つかりません（' + describe(id) + ' → ' + describe(inputId) + '）');
+            }
+            const previousId = currentId;
+            currentId = id;
+            active.add(id);
+            try { return fn(block); }
+            finally {
+                active.delete(id);
+                currentId = previousId;
+            }
+        };
         let keyModifiers = 0;
 
         const ctx = {
             blocks,
-            emitU8: (v) => code.push(v & 0xff),
+            emitU8: (v) => emit(v & 0xff),
             emitPushInt: (n) => {
                 const v = n | 0;
-                if (v === 0) code.push(0x10);
-                else if (v === 1) code.push(0x11);
-                else if (v >= -128 && v <= 127) code.push(0x12, v & 0xff);
-                else if (v >= -32768 && v <= 32767) code.push(0x13, v & 0xff, (v >> 8) & 0xff);
-                else code.push(0x14, v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff);
+                if (v === 0) emit(0x10);
+                else if (v === 1) emit(0x11);
+                else if (v >= -128 && v <= 127) emit(0x12, v & 0xff);
+                else if (v >= -32768 && v <= 32767) emit(0x13, v & 0xff, (v >> 8) & 0xff);
+                else emit(0x14, v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff);
             },
             emitJumpPlaceholder: (op) => {
-                code.push(op & 0xff);
-                const pos = code.length;
-                code.push(0, 0);
+                const pos = code.length + 1;
+                emit(op & 0xff, 0, 0);
                 return pos;
             },
             patchJump: (pos, target) => {
@@ -1085,7 +1121,7 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
             },
             emitJumpBack: (op, target) => {
                 const rel = target - (code.length + 3);
-                code.push(op & 0xff, rel & 0xff, (rel >> 8) & 0xff);
+                emit(op & 0xff, rel & 0xff, (rel >> 8) & 0xff);
             },
             currentOffset: () => code.length,
             requireBuzzer: () => { requiredFeatures |= BUZZER_REQUIRED; },
@@ -1142,43 +1178,46 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
         };
 
         const compileReporter = (id, defVal) => {
-            if (!id || !blocks[id] || visited.has(id)) {
+            if (!id) {
                 ctx.emitPushInt(defVal);
                 return;
             }
-            visited.add(id);
-            const b = blocks[id];
-            const fn = registry.reporters.get(b.opcode);
-            if (fn) fn(b, ctx);
-            else {
-                warnings.push(\`Unknown reporter: \${b.opcode}\`);
-                ctx.emitPushInt(defVal);
-            }
-            visited.delete(id);
+            withBlock(id, (block) => {
+                const fn = registry.reporters.get(block.opcode);
+                if (!fn)
+                    throw new Error('対応していない値ブロックです（' + describe(id) + '）');
+                fn(block, ctx);
+            });
         };
 
         const compileChain = (startId) => {
+            const seen = new Set();
             let cur = startId;
-            let guard = 0;
-            while (cur && blocks[cur] && !visited.has(cur) && guard++ < 512) {
-                visited.add(cur);
-                const b = blocks[cur];
-                const fn = registry.statements.get(b.opcode);
-                if (fn) fn(b, ctx);
-                else {
-                    warnings.push(\`Unknown statement: \${b.opcode}\`);
-                    ctx.emitU8(0x00);
-                }
-                visited.delete(cur);
-                cur = b.next;
+            let sourceId = currentId;
+            while (cur) {
+                const id = cur;
+                if (seen.has(id))
+                    throw new Error('ブロックの接続が循環しています（' + describe(id) + '）');
+                seen.add(id);
+                cur = withBlock(id, (block) => {
+                    const fn = registry.statements.get(block.opcode);
+                    if (!fn)
+                        throw new Error('対応していない処理ブロックです（' + describe(id) + '）');
+                    fn(block, ctx);
+                    return block.next;
+                }, sourceId);
+                sourceId = id;
             }
         };
 
-        const trig = registry.hats.get(hat.opcode)(hat, ctx);
-        compileChain(hat.next);
-        if (code.length === 0 || (code[code.length - 1] !== 0x01 && code[code.length - 1] !== 0x26)) {
-            code.push(0x01);
-        }
+        const trig = withBlock(hatId, () => {
+            const trigger = registry.hats.get(hat.opcode)(hat, ctx);
+            compileChain(hat.next);
+            if (code.length === 0 || (code[code.length - 1] !== 0x01 && code[code.length - 1] !== 0x26)) {
+                emit(0x01);
+            }
+            return trigger;
+        });
         tasks.push({ triggerType: trig.type, triggerParam: trig.param, code });
     }
 
@@ -1186,10 +1225,6 @@ export function transpileScratchBlocks(blocks, registry = createDefaultUapsRegis
         throw new Error('No hat blocks found in Scratch workspace.');
     }
 
-    const rawSize = HEADER_SIZE + tasks.reduce((s, t) => s + t.code.length, 0);
-    if (rawSize > USER_FLASH_BYTES) {
-        throw new Error(\`Bytecode exceeds 4096B limit (\${rawSize}B)\`);
-    }
     const paddedSize = Math.ceil(rawSize / PAGE_SIZE) * PAGE_SIZE;
     const bin = new Uint8Array(paddedSize);
     bin.fill(0xff);
@@ -1679,18 +1714,23 @@ export class UIAPduinoScratchExtension {
     }
 
     compileWorkspace() {
-        const merged = {};
-        const targets = this.runtime?.targets || [];
-        for (const t of targets) {
+        const merged = Object.create(null);
+        const owners = new Map();
+        for (const t of this.runtime?.targets || []) {
             if (t?.isOriginal === false) continue;
-            if (t?.blocks?._blocks) Object.assign(merged, t.blocks._blocks);
+            const name = t?.getName?.() || t?.sprite?.name;
+            for (const [id, block] of Object.entries(t?.blocks?._blocks || {})) {
+                merged[id] = block;
+                if (name) owners.set(id, name);
+            }
         }
-        return transpileScratchBlocks(merged, this.registry);
+        return transpileScratchBlocks(merged, this.registry, owners);
     }
 
     async _flashWorkspace(transport) {
         if (this._busy) return;
         this._busy = true;
+        let compiled = '';
         try {
             const {binary, warnings} = this.compileWorkspace();
             if (warnings.length) throw new Error(warnings[0]);
@@ -1701,11 +1741,12 @@ export class UIAPduinoScratchExtension {
                 !binary[10] || binary[10] > MAX_TASKS ||
                 crc16Ccitt(binary, 10, size) !== (binary[8] | (binary[9] << 8)))
                 throw new Error('UAPSイメージが不正です');
-            this._setStatus('機器を選択してください');
+            compiled = '変換完了 ' + size + ' / ' + USER_FLASH_BYTES + ' B';
+            this._setStatus(compiled + '。機器を選択してください');
             const result = await transport(binary, msg => this._setStatus(msg));
-            this._setStatus(result);
+            this._setStatus(compiled + '。' + result);
         } catch (err) {
-            const retry = transport === flashRunningHid
+            const retry = compiled && transport === flashRunningHid
                 ? ' もう一度「ブロックコードを書込み（WebHID）」を実行してください。最初から書き込みます。'
                 : '';
             this._setStatus('書込中止 ' + (err?.message || String(err)) + retry, true);
