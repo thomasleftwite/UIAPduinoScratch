@@ -630,7 +630,7 @@ for(const [name,flags,usage,ok] of [
             assert.equal(reads,writes);
             assert.equal(ops.at(-1),5);
         }else{
-            await assert.rejects(flashRunningHid(image,()=>{}),/教育版|書込用機器/);
+            await assert.rejects(flashRunningHid(image,()=>{}),/電子工作版|書込用機器/);
             assert.deepEqual(ops,usage===0xff00?[1]:[]);
         }
     });
@@ -786,7 +786,7 @@ for(const [release,features,profile] of [
             }];
         }};
         const expectedError=profile==='spi'&&release<18?/R18が必要/
-            :profile==='sonar'&&release>=16?/教育版R15/
+            :profile==='sonar'&&release>=16?/電子工作版R15/
             :release===18&&features!==243?/配置情報が不正/
             :release===16?/R17以降が必要/
             :features===113?/更新版R17/:null;

@@ -225,7 +225,7 @@ function userCapacity(layout, release, required) {
     if ((required & (KEYBOARD_REQUIRED | KEYBOARD_BLOCKS_REQUIRED | MOUSE_REQUIRED)) && release < 16)
         throw new Error('Keyboard試験にはHID開発版R16が必要です');
     if (release >= 16 && (required & (SERVO_REQUIRED | SERVO_US_REQUIRED | SONAR_REQUIRED)))
-        throw new Error('ServoとHC-SR04のプログラムには教育版R15を使ってください');
+        throw new Error('ServoとHC-SR04のプログラムには電子工作版R15を使ってください');
     if ((required & SONAR_REQUIRED) && release < 15) throw new Error('HC-SR04にはR15以降が必要です');
     if ((required & (SERVO_REQUIRED | SERVO_US_REQUIRED)) && release < 14) throw new Error('ServoにはR14以降が必要です');
     if ((required & BUZZER_REQUIRED) && release < 13) throw new Error('Buzzer PlayにはR13以降が必要です');
