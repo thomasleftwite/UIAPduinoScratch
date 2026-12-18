@@ -2,13 +2,79 @@
 
 [R15 HC-SR04の仕様と実機試験](docs/R15.md) · [R14 Servoの仕様と実機試験](docs/R14.md) · [R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
 
-## HID開発版 R18を使う
+## 版を選ぶ
 
-1. [R18 Firmware](firmware/UIAPduinoXcratch_R18.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R18対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@243b2713705b2964994e31def73787c4943575ac/xcratch/uiapduino-scratch.mjs) のURLを指定します。
-2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR18のファイルを選び、「32V003」に書き込みます。12,288 Bの照合一致を確認します。
-3. 通常モードの「UIAPduino UAPS HID R18」に「ブロックコードを書込み（WebHID）」で転送します。ブロックコード領域は4 KBです。SPIの初期化・Write・Readに加え、Keyboard・Mouse・Buzzer・NeoPixelも使えます。[R18の仕様と実機検証](docs/R18.md)
+| 版 | 用途 | Xcratch拡張 | Firmware |
+| --- | --- | --- | --- |
+| **電子工作版 R15** | Servo・HC-SR04を使う電子工作。Buzzer・NeoPixelにも対応。 | [R15固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c45176735b6a253d5765ab3b222afacec9c238b/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R15.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/1c45176735b6a253d5765ab3b222afacec9c238b/firmware/UIAPduinoXcratch_R15.bin) |
+| **HID開発版 R18** | USB Keyboard・MouseやSPIを使う機器開発。Buzzer・NeoPixelにも対応。 | [R18固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@c845909e3d343be2870e4b03f8fc48050ec124a0/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R18.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/7496d2e2dda17ae73b96a0d080d8edc8efb44b03/firmware/UIAPduinoXcratch_R18.bin) |
 
-### SDCardサンプル
+どちらもブロックコード領域は4,096 Bです。ServoまたはHC-SR04を使うプロジェクトには電子工作版、Keyboard・Mouse・SPIを使うプロジェクトにはHID開発版を選びます。[ブロック機能一覧](#ブロック機能一覧)
+
+## 導入手順
+
+1. 上の表で選んだ版のFirmwareを保存し、同じ行の拡張URLの**リンク先アドレス**をコピーします。
+2. Windows版Chromeで [通常のXcratchエディター](https://xcratch.github.io/editor/) を開き、左側の「拡張機能を追加」からコピーしたURLを指定します。UIAPduinoのブロックが表示されます。
+3. UIAPduinoのUSBケーブルを抜き、リセットボタンを押したまま接続してからボタンを離します。
+4. UIAPduinoカテゴリの「ファームウェアをフラッシュ」をクリックします。画面の手順どおりに保存した `.bin` を選び、「フラッシュ」を押して「32V003」を選択します。**12,288 B 照合一致**を確認します。
+5. USBを抜き、リセットボタンを押さずに接続し直します。ブロックコードを転送するときは、電子工作版なら `UIAPduino UAPS R15`、HID開発版なら `UIAPduino UAPS HID R18` を選びます。
+
+## ブロックコードの使い方
+
+Xcratchで試験用SB3を開くか、「UIAPduino が起動・リセットされたとき」などの開始ブロックの下に処理を組みます。書き込むときは「ブロックコードを書込み（WebHID）」をクリックし、通常モードの機器を選択します。サンプルにスペースキーの転送スクリプトがある場合は、ステージをクリックしてからスペースキーでも転送できます。「照合一致・VM開始応答あり」が表示されると実機が新しいコードを実行します。
+
+### 電子工作版 R15のサンプル
+
+| 試す機能 | サンプル | 確認する動作 |
+| --- | --- | --- |
+| NeoPixel | [D9の緑点滅](examples/R11_D9_Green_Blink.sb3) | D9のNeoPixelが緑に点滅します。 |
+| Servo | [D5のパルス幅指定](examples/R14_Servo_D5.sb3) | D5のパルス幅を順に変えます。 [配線とパルス幅の条件](docs/R14.md) |
+| HC-SR04 | [D7/D8の距離検出](examples/R15_HC-SR04_D7_D8.sb3) | 30 cm以内でD2の状態が変わり、Echoが返らないと点滅します。 [配線と入力電圧の条件](docs/R15.md) |
+
+### HID開発版 R18のサンプル
+
+| 試す機能 | サンプル | 確認する動作 |
+| --- | --- | --- |
+| Keyboard・Mouse | [共存試験](examples/R17_Mouse_WebHID.sb3) | 転送後は空のメモ帳を前面にします。約8秒後に `a` が1文字入り、ポインターが右、左の順に動きます。 |
+| Buzzer・NeoPixel | [D5とD9の回帰試験](examples/R16_Buzzer_NeoPixel.sb3) | D5でブザーが鳴り、D9のNeoPixel 12個が緑に点滅します。 |
+| SPI・SDCard | [SDCard.sb3](examples/SDCard.sb3) | SDカードに書いた文字を読み戻し、メモ帳に入力します。 [配線と操作手順](#sdcardサンプル) |
+
+## ブロック機能一覧
+
+UIAPduino拡張の主なブロックを、実機で使える版ごとに示します。○は対応、—は対象外です。パレットにブロックが表示される場合も、接続したFirmwareの対応を確認してください。
+
+| 分類 | ブロック | 動作 | 電子工作版 R15 | HID開発版 R18 |
+| --- | --- | --- | :---: | :---: |
+| 導入・転送 | ファームウェアをフラッシュ | フラッシュモードでFirmwareを書込み・照合 | ○ | ○ |
+| 導入・転送 | ブロックコードを書込み（WebHID） | 通常モードでコードを書込み・照合し、VMを起動 | ○ | ○ |
+| 導入・転送 | UIAPduino 書込ステータス | 最後の転送状態を表示 | ○ | ○ |
+| 開始条件 | 起動・リセットされたとき | 基板の起動時に処理を開始 | ○ | ○ |
+| 開始条件 | ピンがHIGH／LOWになったとき | デジタル入力の立上り／立下りで開始 | ○ | ○ |
+| 開始条件 | ミリ秒ごとに実行 | 指定間隔で処理を起動 | ○ | ○ |
+| 時間 | ミリ秒待つ／起動経過時間 | 指定時間待つ／起動からの時間を返す | ○ | ○ |
+| GPIO | ピンのモードを設定 | 入力・出力などを設定 | ○ | ○ |
+| GPIO | デジタル出力／出力を反転 | HIGH・LOWを出力／出力状態を切り替える | ○ | ○ |
+| GPIO | デジタル入力／アナログ値 | デジタル値／10ビットADC値を読む | ○ | ○ |
+| GPIO | PWMを出力 | 対応ピンにPWMを出力 | ○ | ○ |
+| 計算 | 範囲変換／範囲制限／ビット演算 | 値域を変換・制限／AND、OR、XOR、シフト | ○ | ○ |
+| Buzzer | Tone | 周波数と時間を指定して鳴らす | ○ | ○ |
+| Buzzer | Play | 音名または休符と長さを指定 | ○ | ○ |
+| NeoPixel | 番号とRGBで色を設定 | 指定したLEDの色を設定 | ○ | ○ |
+| NeoPixel | 指定ピンに点灯／すべて消灯 | 指定個数へ反映／全消灯 | ○ | ○ |
+| I2C | 初期化／レジスタ書込み／レジスタ読取り | クロックを設定し、機器のレジスタを操作 | ○ | ○ |
+| UART | シリアルへ整数を送信 | 基板のUARTへ整数を送る | ○ | ○ |
+| Servo | パルス幅を指定 | 対応ピンへ500～2,500 µsのパルスを出力 | ○ | — |
+| HC-SR04 | 初期化／距離 (cm) | Trig・Echoを設定／距離を取得。タイムアウトは999 cm | ○ | — |
+| Keyboard | 文字列入力／修飾キー | ASCII文字列を入力／CTRL・Shift・Alt・Windowsを組み合わせる | — | ○ |
+| Keyboard | 特殊キー／すべてのキーを離す | Enter・矢印・ファンクションキーなどを送る／解放する | — | ○ |
+| Mouse | 移動／クリック／ダブルクリック | 相対移動／左・中・右ボタンを操作 | — | ○ |
+| Mouse | ドラッグ／スクロール／すべてのボタンを離す | ボタンを押して移動／ホイールを操作／解放 | — | ○ |
+| SPI | 初期化 | D7＝SCK、D8＝MOSI、D9＝MISO。Hzとモード0～3を指定 | — | ○ |
+| SPI | 1バイト書込み／1バイト読取り | 下位8ビットを送信／`0xFF` を送りながら1バイト受信 | — | ○ |
+
+USBシリアル機能は両版とも対象外です。SDCardサンプルはSPI・GPIO・Keyboardブロックを組み合わせた例です。[R15の仕様と検証](docs/R15.md) · [R18の仕様と検証](docs/R18.md)
+
+## SDCardサンプル
 
 [SDCard.sb3](examples/SDCard.sb3)は、試験用SDHCカードの **LBA 16,000,000の1セクタを上書きします**。保存したいデータがあるカードでは使わないでください。
 
@@ -19,31 +85,27 @@
 
 SDへの書込み・読戻しとHIDによる文字出力は、試験を分けて実機確認しました。この統合サンプルはPC模擬試験で確認済みです。[検証記録](docs/R18.md#実機試験)
 
-## HID開発版 R17を使う
+## 旧版の利用手順
+
+### HID開発版 R17
 
 1. [R17 Firmware](firmware/UIAPduinoXcratch_R17.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R17対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
 2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR17を選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
 3. 通常モードの「UIAPduino UAPS HID R17」に「ブロックコードを書込み（WebHID）」で転送します。Mouseは移動、クリック、ダブルクリック、ドラッグ、スクロール、全ボタン解放に対応します。Keyboard・Buzzer・NeoPixelも使えます。ブロックコード領域は4 KBです。[R17の仕様・実機検証](docs/R17.md)
 
-## HID開発版 R16を使う
+### HID開発版 R16
 
 1. [R16 Firmware](firmware/UIAPduinoXcratch_R16.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R16対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
 2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR16を選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
 3. 通常モードの「UIAPduino UAPS HID R16」に「ブロックコードを書込み（WebHID）」で転送します。[Keyboard試験SB3](examples/R16_Keyboard_Blocks.sb3)は開始約8秒後に入力するため、転送後は空のメモ帳を選びます。試験後は別コードへ書き換えます。[R16の仕様・実機検証](docs/R16.md)
 
-## 教育版 R15を使う
-
-1. [R15 Firmware](firmware/UIAPduinoXcratch_R15.bin)を保存し、[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [UIAPduino拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c45176735b6a253d5765ab3b222afacec9c238b/xcratch/uiapduino-scratch.mjs) を指定します。
-2. リセットボタンを押したままUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR15のファイルを選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
-3. 通常モードの「UIAPduino UAPS R15」へ「ブロックコードを書込み（WebHID）」で転送します。[D7/D8試験用SB3](examples/R15_HC-SR04_D7_D8.sb3)はスペースキーで転送できます。Echoのタイムアウトは999 cmです。配線前に[基板の入力電圧とピンの条件](docs/R15.md)を確認してください。
-
-## R14 Servoを使う
+### R14 Servo
 
 1. [R14 Firmware](firmware/UIAPduinoXcratch_R14.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [UIAPduino拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。
 2. UIAPduinoのUSBを抜き、リセットボタンを押したまま接続してから離します。「ファームウェアをフラッシュ」でR14のファイルを選び、「32V003」に書き込んで12,288 Bの照合一致を確認します。
 3. 通常モードの「UIAPduino UAPS R14」に「ブロックコードを書込み（WebHID）」で転送します。Servoの指定範囲は500～2,500 µs、周期は20 msです。[D5試験用SB3](examples/R14_Servo_D5.sb3)はスペースキーで転送できます。
 
-## R13 Buzzerを使う
+### R13 Buzzer
 
 1. [R13 Firmware](firmware/UIAPduinoXcratch_R13.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で、拡張URLに `https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs` を指定します。
 2. UIAPduinoのUSBを一度抜き、リセットボタンを押したまま接続してから離します。「ファームウェアをフラッシュ」でR13のファイルを選び、「フラッシュ」を押して「32V003」を選択します。12,288 Bの照合一致を確認します。
