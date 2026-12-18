@@ -4,7 +4,7 @@
 
 ## HID開発版 R18を使う
 
-1. [R18 Firmware](firmware/UIAPduinoXcratch_R18.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R18対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) のURLを指定します。
+1. [R18 Firmware](firmware/UIAPduinoXcratch_R18.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R18対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@243b2713705b2964994e31def73787c4943575ac/xcratch/uiapduino-scratch.mjs) のURLを指定します。
 2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR18のファイルを選び、「32V003」に書き込みます。12,288 Bの照合一致を確認します。
 3. 通常モードの「UIAPduino UAPS HID R18」に「ブロックコードを書込み（WebHID）」で転送します。ブロックコード領域は4 KBです。SPIの初期化・Write・Readに加え、Keyboard・Mouse・Buzzer・NeoPixelも使えます。[R18の仕様と実機検証](docs/R18.md)
 
