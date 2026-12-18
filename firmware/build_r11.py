@@ -7,12 +7,12 @@ p = argparse.ArgumentParser()
 p.add_argument("ch32fun", type=Path, help="directory containing ch32fun.c")
 p.add_argument("output", type=Path)
 p.add_argument("--package", type=Path, default=Path.home()/"AppData/Local/Arduino15/packages/UIAP_HID")
-p.add_argument("--release", type=int, choices=(11, 12, 13, 14, 15, 16, 17), default=11)
+p.add_argument("--release", type=int, choices=(11, 12, 13, 14, 15, 16, 17, 18), default=11)
 p.add_argument("--user-base", type=lambda value: int(value, 0), default=0x08003000)
 args = p.parse_args()
 if not 0x08003000 <= args.user_base <= 0x08003400 or args.user_base % 64:
     p.error("--user-base must be a 64-byte boundary between 0x08003000 and 0x08003400")
-if args.release in (11, 16, 17) and args.user_base != 0x08003000:
+if args.release in (11, 16, 17, 18) and args.user_base != 0x08003000:
     p.error("This release requires the 4 KB layout")
 firmware_size = args.user_base - 0x08000000
 core = args.package/"hardware/ch32v/1.2.13/cores/arduino"
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
         cfg = cfg.replace(f'UIAPduino UAPS R{args.release}', f'UIAPduino UAPS HID R{args.release}').replace(f'UAPS00{args.release}', f'UAPSH0{args.release}')
         cfg = cfg.replace('static const uint8_t config_descriptor[] = {',
             '#include "keyboard_descriptor.h"\n'
-            'static const uint8_t config_descriptor[] __attribute__((section(".usb_late"))) = {')
+            'static const uint8_t config_descriptor[] UAPS_EARLY_USB = {')
         cfg = cfg.replace('0x22, 0x00,  // wTotalLength', '0x3b, 0x00,  // wTotalLength')
         cfg = cfg.replace('0x01,        // bNumInterfaces', '0x02,        // bNumInterfaces')
         endpoint = '7, 0x05, 0x81, 0x03, 0x08, 0x00, 10,'
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
         9, 0x21, 0x10, 0x01, 0x00, 0x01, 0x22, sizeof(keyboard_hid_desc), 0x00,
         7, 0x05, 0x82, 0x03, 0x08, 0x00, 10,
 """)
-        cfg = cfg.replace('descriptor_list[] =', 'descriptor_list[] __attribute__((section(".usb_late"))) =')
+        cfg = cfg.replace('descriptor_list[] =', 'descriptor_list[] UAPS_EARLY_USB =')
         cfg = cfg.replace('{0x00000300,', '{0x00012200, keyboard_hid_desc, sizeof(keyboard_hid_desc)},\n    {0x00000300,')
     (root/"usb_config.h").write_text(cfg+"\n#endif\n#endif\n",encoding="utf8")
     (root/"ch32v003fun.h").write_text('#include "ch32fun.h"\n')
@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory() as tmp:
         *(["-DUAPS_SERVO"] if 14 <= args.release <= 15 else []),
         *(["-DUAPS_SONAR"] if args.release == 15 else []),
         *(["-DUAPS_KEYBOARD"] if args.release >= 16 else []),
-        *(["-DUAPS_MOUSE"] if args.release == 17 else []), f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
+        *(["-DUAPS_MOUSE"] if args.release >= 17 else []),
+        *(["-DUAPS_SPI", "-msave-restore"] if args.release == 18 else []),
+        f"-DUAPS_USER_FLASH_BASE={args.user_base:#x}u",
         "-I.", "-I",fw,"-I",args.ch32fun.resolve(),
         f"-Wl,--defsym=uaps_user_flash_base={args.user_base:#x},--gc-sections,-Map={map_file}",
         "-T",fw/"r11.ld",

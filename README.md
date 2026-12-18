@@ -2,6 +2,23 @@
 
 [R15 HC-SR04の仕様と実機試験](docs/R15.md) · [R14 Servoの仕様と実機試験](docs/R14.md) · [R13 Buzzerの仕様と実機試験](docs/R13.md) · [R12共通基盤と実機検証](docs/R12.md) · [機能追加の開発計画](docs/UIAPduinoXcratch_機能追加計画.md)
 
+## HID開発版 R18を使う
+
+1. [R18 Firmware](firmware/UIAPduinoXcratch_R18.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R18対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@243b2713705b2964994e31def73787c4943575ac/xcratch/uiapduino-scratch.mjs) のURLを指定します。
+2. リセットボタンを押しながらUSBを接続し、ボタンを離します。「ファームウェアをフラッシュ」でR18のファイルを選び、「32V003」に書き込みます。12,288 Bの照合一致を確認します。
+3. 通常モードの「UIAPduino UAPS HID R18」に「ブロックコードを書込み（WebHID）」で転送します。ブロックコード領域は4 KBです。SPIの初期化・Write・Readに加え、Keyboard・Mouse・Buzzer・NeoPixelも使えます。[R18の仕様と実機検証](docs/R18.md)
+
+### SDCardサンプル
+
+[SDCard.sb3](examples/SDCard.sb3)は、試験用SDHCカードの **LBA 16,000,000の1セクタを上書きします**。保存したいデータがあるカードでは使わないでください。
+
+1. 電源を切ってSDモジュールとUIAPduinoのGNDを共通にし、D7をSCK、D8をMOSI、D9をMISO、D3をCSへ接続します。モジュールの電源とSPI信号レベルを確認してから接続してください。CSピンを変更する場合は、サンプル先頭の「CS を 3 にする」の値を配線に合わせます。
+2. R18を通常モードで起動し、Xcratchで `SDCard.sb3` を開きます。スペースキーを押して「UIAPduino UAPS HID R18」を選び、3,584 Bの照合一致とVM開始応答を確認します。
+3. 転送後は空のテキストエディタを前面にします。コードは `This is a test text.` を512 Bのセクタに書き、読み戻した全バイトとCRC16を照合します。合格すると約12秒待って、SDから読み取った20文字をHID Keyboardで入力します。
+4. 試験後はブロックコードを書き換えます。サンプルが残っている間は、UIAPduinoが起動するたびに同じセクタへの書込みとHID入力を実行します。
+
+SDへの書込み・読戻しとHIDによる文字出力は、試験を分けて実機確認しました。この統合サンプルはPC模擬試験で確認済みです。[検証記録](docs/R18.md#実機試験)
+
 ## HID開発版 R17を使う
 
 1. [R17 Firmware](firmware/UIAPduinoXcratch_R17.bin)を保存します。[Xcratch](https://xcratch.github.io/editor/)の「拡張機能を追加」で [R17対応UIAPduino拡張](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@main/xcratch/uiapduino-scratch.mjs) を指定します。

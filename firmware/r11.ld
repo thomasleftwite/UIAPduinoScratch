@@ -25,6 +25,7 @@ SECTIONS
     /* Keep the R02 reset vector location. Use the gap for USB and constants. */
     .usb : {
         *(.text.vector_handler)
+        *(.uaps_early .uaps_early.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
     } >FLASH_VM

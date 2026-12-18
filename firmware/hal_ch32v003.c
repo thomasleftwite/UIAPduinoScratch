@@ -51,7 +51,12 @@ void SysTick_Handler(void) {
 }
 
 #endif
-static inline void set_pin_cfg(GPIO_TypeDef *port, uint8_t bit, uint8_t cfg4) {
+#ifdef UAPS_SPI
+UAPS_EARLY_FN static void
+#else
+static inline void
+#endif
+set_pin_cfg(GPIO_TypeDef *port, uint8_t bit, uint8_t cfg4) {
     uint32_t shift = (uint32_t)bit * 4u;
     port->CFGLR = (port->CFGLR & ~(0x0Fu << shift)) | ((uint32_t)cfg4 << shift);
 }
@@ -89,7 +94,11 @@ int hal_uart_getc_nonblock(uint8_t *out) {
 void hal_init(void) {
     SystemInit();
     RCC->APB2PCENR |= RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOC |
-                      RCC_APB2Periph_GPIOD | RCC_APB2Periph_AFIO;
+                      RCC_APB2Periph_GPIOD | RCC_APB2Periph_AFIO
+#ifdef UAPS_SPI
+                      | RCC_SPI1EN
+#endif
+                      ;
 
 #ifdef UAPS_HID
     /* The software USB ISR requires uninterrupted timing. */
@@ -110,13 +119,13 @@ void hal_init(void) {
 
 #ifdef UAPS_HID
 static uint32_t tick_base;
-uint32_t hal_millis(void) {
+UAPS_EARLY_FN uint32_t hal_millis(void) {
     uint32_t elapsed = (uint32_t)(SysTick->CNT - tick_base) / 48000u;
     tick_base += elapsed * 48000u;
     g_millis += elapsed;
     return g_millis;
 }
-uint32_t hal_micros(void) {
+UAPS_EARLY_FN uint32_t hal_micros(void) {
     return hal_millis() * 1000u + (uint32_t)(SysTick->CNT - tick_base) / 48u;
 }
 #else
@@ -697,3 +706,39 @@ void hal_uart_print_int(int32_t value) {
 void hal_syscall(uint8_t syscall_id) {
     (void)syscall_id;
 }
+
+#ifdef UAPS_SPI
+void hal_spi_stop(void) {
+    SPI1->CTLR1 = 0;
+}
+UAPS_EARLY_FN void hal_spi_init(int32_t hz, int32_t mode) {
+    hal_spi_stop();
+    if (hz < 187500 || hz > 6000000 || (uint32_t)mode > 3u) return;
+
+    uint32_t clock = 24000000;
+    uint32_t prescaler = 0;
+    while (clock > (uint32_t)hz) {
+        clock >>= 1;
+        ++prescaler;
+    }
+    RCC->APB2PRSTR |= RCC_SPI1RST;
+    RCC->APB2PRSTR &= ~RCC_SPI1RST;
+    SPI1->CTLR1 = SPI_CTLR1_MSTR | SPI_CTLR1_SSM | SPI_CTLR1_SSI |
+                 (prescaler << 3) | (uint32_t)mode | SPI_CTLR1_SPE;
+    /* PC5=SCK, PC6=MOSI alternate push-pull, PC7=MISO floating input. */
+    GPIOC->CFGLR = (GPIOC->CFGLR & 0x000fffffu) | 0x4bb00000u;
+    g_pin_modes[7] = g_pin_modes[8] = g_pin_modes[9] = 0;
+}
+UAPS_EARLY_FN int32_t hal_spi_exchange(int32_t byte) {
+    if (!(SPI1->CTLR1 & SPI_CTLR1_SPE) || !(SPI1->STATR & SPI_STATR_TXE)) return -1;
+    uint32_t start = SysTick->CNT;
+    SPI1->DATAR = (uint8_t)byte;
+    /* One byte at a time. Keep USB interrupts enabled while waiting. */
+    while ((SPI1->STATR & (SPI_STATR_RXNE | SPI_STATR_BSY)) != SPI_STATR_RXNE)
+        if (SysTick->CNT - start >= 4800u) goto timed_out;
+    return (uint8_t)SPI1->DATAR;
+timed_out:
+    hal_spi_stop();
+    return -1;
+}
+#endif

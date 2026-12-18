@@ -226,7 +226,9 @@ static int process(void) {
             1, UAPS_RELEASE, UAPS_ISA_VERSION, UAPS_FLASH_PAGE_SIZE,
             (uint8_t)base, (uint8_t)(base >> 8), (uint8_t)(base >> 16), (uint8_t)(base >> 24),
             (uint8_t)size, (uint8_t)(size >> 8), UAPS_USER_PAGE_COUNT,
-#ifdef UAPS_MOUSE
+#ifdef UAPS_SPI
+            243
+#elif defined(UAPS_MOUSE)
             241
 #elif defined(UAPS_KEYBOARD)
             49
@@ -250,8 +252,14 @@ static int process(void) {
         if (!page || page > UAPS_USER_PAGE_COUNT) return 8;
 #ifdef UAPS_KEYBOARD
         if (rx[6] & ~UAPS_HID_IMAGE_FLAGS) return 8;
+#ifdef UAPS_SPI
+        if ((rx[6] & UAPS_SPI_IMAGE_FLAG) && rx[7] != UAPS_SPI_IMAGE_MARKER) return 8;
+#endif
 #endif
         boot_window = active = pages = 0;
+#ifdef UAPS_SPI
+        hal_spi_stop();
+#endif
 #ifdef UAPS_KEYBOARD
         keyboard_release_on_update();
 #endif

@@ -297,10 +297,10 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install','r16Install','r17Install']){
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install','r16Install','r17Install','r18Install']){
     test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const release=fault==='r17Install'?'R17':fault==='r16Install'?'R16':fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const release='R'+(/^r(\d+)Install$/.exec(fault)?.[1] || '11');
         const path=process.env['UAPS_'+release+'_BIN'];
         const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
@@ -727,22 +727,54 @@ test('R17 Mouse actions compile with USB button masks and relative operands',()=
     }
 });
 
-for(const [release,features] of [[16,49],[17,113],[17,241]]){
-    test('Keyboard and Mouse with 4 KB vendor upload R'+release+' features '+features,async()=>{
-        const bin=new Uint8Array(4096);bin[5]=193;
+test('R18 SPI compiles init, Write and Read with a distinct image marker',()=>{
+    const ext=make();
+    const blocks=ext.runtime.targets[0].blocks._blocks;
+    Object.assign(blocks,{
+        a:{opcode:'uiapduino_spiInit',next:'w',fields:{MODE:{value:'3'}}},
+        w:{opcode:'uiapduino_spiWrite',inputs:{DATA:{block:'n'}},next:'s'},
+        n:{opcode:'math_number',fields:{NUM:{value:'165'}}},
+        s:{opcode:'data_setvariableto',fields:{VARIABLE:{value:'rx'}},inputs:{VALUE:{block:'r'}}},
+        r:{opcode:'uiapduino_spiRead'},
+    });
+    const {binary,warnings}=ext.compileWorkspace();
+    assert.deepEqual(warnings,[]);
+    assert.equal(binary[5],17);
+    assert.equal(binary[28],1);
+    assert.deepEqual([...binary.slice(32,47)],[0x14,0x40,0x42,0x0f,0,0x12,3,0x75,0x13,165,0,0x76,0x77,0x31,0]);
+    blocks.a.fields.MODE.value='4';
+    assert.throws(()=>ext.compileWorkspace(),/SPIモード/);
+    blocks.a.fields.MODE.value='0';
+    blocks.s.next='sonar';
+    blocks.sonar={opcode:'uiapduino_sonarInit'};
+    assert.throws(()=>ext.compileWorkspace(),/同じプログラム/);
+});
+
+for(const [release,features,profile] of [
+    [16,49,'mouse'],[17,113,'mouse'],[17,241,'mouse'],[18,243,'mouse'],
+    [15,15,'sonar'],[18,243,'sonar'],[15,15,'spi'],[17,241,'spi'],[18,241,'spi'],[18,243,'spi'],
+]){
+    test('4 KB vendor upload R'+release+' features '+features+' '+profile,async()=>{
+        const bin=new Uint8Array(4096);
+        bin[5]=profile==='mouse'?193:17;
+        bin[28]=Number(profile==='spi');
         const ops=[];
         let response,writes=0,reads=0;
         navigator.hid={requestDevice:async({filters})=>{
             assert.equal(filters[0].usagePage,0xff00);
             return [{
-                vendorId:0x1209,productId:0xd004,productName:'UIAPduino UAPS HID R'+release,
+                vendorId:0x1209,productId:0xd004,productName:(release>=16?'UIAPduino UAPS HID R':'UIAPduino UAPS R')+release,
                 collections:[{usagePage:0xff00}],async open(){},async close(){},
                 async sendFeatureReport(id,req){
                     assert.equal(id,0);
                     ops.push(req[2]);
                     response=new Uint8Array(72);response.set(req.slice(0,5));response[2]|=128;
                     if(req[2]===1)response.set([1,release,1,64,0,48,0,8,0,16,64,features],6);
-                    if(req[2]===2){assert.equal(req[4],64);assert.equal(req[6],193);}
+                    if(req[2]===2){
+                        assert.equal(req[4],64);
+                        assert.equal(req[6],release>=16?bin[5]:0);
+                        assert.equal(req[7],release===18?bin[28]:0);
+                    }
                     if(req[2]===3)assert.equal(req[4],63-writes++);
                     if(req[2]===4){
                         assert.equal(req[4],reads++);
@@ -753,11 +785,13 @@ for(const [release,features] of [[16,49],[17,113],[17,241]]){
                 async receiveFeatureReport(){return new DataView(response.buffer);}
             }];
         }};
-        if(release===16){
-            await assert.rejects(flashRunningHid(bin,()=>{}),/R17が必要/);
-            assert.deepEqual(ops,[1]);
-        }else if(features===113){
-            await assert.rejects(flashRunningHid(bin,()=>{}),/更新版R17/);
+        const expectedError=profile==='spi'&&release<18?/R18が必要/
+            :profile==='sonar'&&release>=16?/教育版R15/
+            :release===18&&features!==243?/配置情報が不正/
+            :release===16?/R17以降が必要/
+            :features===113?/更新版R17/:null;
+        if(expectedError){
+            await assert.rejects(flashRunningHid(bin,()=>{}),expectedError);
             assert.deepEqual(ops,[1]);
         }else{
             assert.match(await flashRunningHid(bin,()=>{}),/4096 B 照合一致・VM開始応答あり/);

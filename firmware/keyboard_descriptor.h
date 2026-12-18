@@ -1,5 +1,6 @@
 /* HID report protocol: modifiers, reserved byte and six key usages. */
-static const uint8_t keyboard_hid_desc[] __attribute__((section(".usb_late"))) = {
+#include "vm_hal.h"
+static const uint8_t keyboard_hid_desc[] UAPS_EARLY_USB = {
     0x05,0x01, 0x09,0x06, 0xa1,0x01,  /* Generic Desktop / Keyboard */
 #ifdef UAPS_MOUSE
     0x85,0x01, /* Keyboard report ID */

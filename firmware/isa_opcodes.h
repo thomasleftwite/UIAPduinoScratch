@@ -21,7 +21,14 @@
     UAPS_USER_FLASH_BASE % UAPS_FLASH_PAGE_SIZE
 #error Invalid UAPS user Flash boundary
 #endif
-#ifdef UAPS_MOUSE
+/* SPI uses an R18-only marker in the former reserved image header byte.
+ * The flag also makes older HID profiles reject the image at BEGIN. */
+#define UAPS_SPI_IMAGE_FLAG     0x10u
+#define UAPS_SPI_IMAGE_OFFSET   28u
+#define UAPS_SPI_IMAGE_MARKER   1u
+#ifdef UAPS_SPI
+#define UAPS_HID_IMAGE_FLAGS    (0xe3u | UAPS_SPI_IMAGE_FLAG)
+#elif defined(UAPS_MOUSE)
 #define UAPS_HID_IMAGE_FLAGS 0xe3u
 #elif defined(UAPS_KEYBOARD)
 #define UAPS_HID_IMAGE_FLAGS 0x63u
@@ -116,6 +123,9 @@ typedef enum {
     OP_KEY_TAP          = 0x72, /* R16 Keyboard: (modifier mask, key usage; 0 releases all) */
     OP_MOUSE_MOVE       = 0x73, /* R17 Mouse: (relative X, relative Y) */
     OP_MOUSE_ACTION     = 0x74, /* R17 Mouse: immediate action/button, (X, Y) */
+    OP_SPI_INIT         = 0x75, /* (Hz, mode), board SPI1 pins */
+    OP_SPI_WRITE        = 0x76, /* (byte), discard returned byte */
+    OP_SPI_READ         = 0x77, /* transmit 0xff, push byte or -1 */
     OP_SYSCALL          = 0xE0, /* 2B: 将来拡張用システムコールフック (HID / OLED / KV 等) */
 } uaps_opcode_t;
 
