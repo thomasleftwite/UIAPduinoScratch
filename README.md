@@ -6,8 +6,8 @@
 
 | 版 | 用途 | Xcratch拡張 | Firmware |
 | --- | --- | --- | --- |
-| **電子工作版 R15** | Servo・HC-SR04を使う電子工作。Buzzer・NeoPixelにも対応。 | [R15固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@08ce229b8885f4309063be230a998e17740de6c2/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R15.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/1c45176735b6a253d5765ab3b222afacec9c238b/firmware/UIAPduinoXcratch_R15.bin) |
-| **HID開発版 R18** | USB Keyboard・MouseやSPIを使う機器開発。Buzzer・NeoPixelにも対応。 | [R18固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@1c77f639c019adfd55344e2baa68fa1693e15197/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R18.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/7496d2e2dda17ae73b96a0d080d8edc8efb44b03/firmware/UIAPduinoXcratch_R18.bin) |
+| **電子工作版 R15** | Servo・HC-SR04を使う電子工作。Buzzer・NeoPixelにも対応。 | [R15固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@351d1f8066fdbceb5ca1fa7dd1f76a342d5bed40/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R15.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/1c45176735b6a253d5765ab3b222afacec9c238b/firmware/UIAPduinoXcratch_R15.bin) |
+| **HID開発版 R18** | USB Keyboard・MouseやSPIを使う機器開発。Buzzer・NeoPixelにも対応。 | [R18固定版の拡張URL](https://cdn.jsdelivr.net/gh/thomasleftwite/UIAPduinoScratch@ba075a44da0f7f203506ae7b096590984bcf8f45/xcratch/uiapduino-scratch.mjs) | [UIAPduinoXcratch_R18.bin](https://raw.githubusercontent.com/thomasleftwite/UIAPduinoScratch/7496d2e2dda17ae73b96a0d080d8edc8efb44b03/firmware/UIAPduinoXcratch_R18.bin) |
 
 どちらもブロックコード領域は4,096 Bです。ServoまたはHC-SR04を使うプロジェクトには電子工作版、Keyboard・Mouse・SPIを使うプロジェクトにはHID開発版を選びます。[ブロック機能一覧](#ブロック機能一覧)
 
