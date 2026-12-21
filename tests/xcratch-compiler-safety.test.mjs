@@ -94,7 +94,7 @@ test('the served extension and the generator have the same compiler and upload h
 
 test('64 pages are sent and verified with separate compilation and transfer status', async () => {
     const extensionSource=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-    const release=extensionSource.includes('R18_SHA256')?18:15;
+    const release=extensionSource.includes('SPI_REQUIRED')?18:15;
     const ext=workspace(boundary());
     const binary=ext.compileWorkspace().binary;
     const flash=new Uint8Array(4096);

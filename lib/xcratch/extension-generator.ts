@@ -340,8 +340,10 @@ const R11_SHA256 = '735b48c75c42553d86384f3f9387d5404a7a42b0954a35f8bbe559e1e1ab
 const R12_SHA256 = '4178ab8fe80154bff056559442c21d899f483fadf754801ff0b03d226e08da9f';
 const R13_SHA256 = '8c02ce404e55e1507b710c94e23b56974e370c5d108d43ced6935c8139387b9a';
 const R14_SHA256 = '7eafef20dd73f2567bcf77f2937e437bc437f355310073a30daba586f0991482';
+const R18_SHA256 = '4d50bc51d88dc1e8fbfc60c4a3a0d1626e7c6ceb03634612e26205e3daab4cf5';
 const R15_SHA256 = '1ffcba77f38b0dbb4023d44d08e8210974bdc0a788726b7b8f3def84bbc3c98b';
 const firmwareImages = [
+    {bytes: 12288, sha256: R18_SHA256},
     {bytes: 12288, sha256: R15_SHA256},
     {bytes: 12288, sha256: R14_SHA256},
     {bytes: 12288, sha256: R13_SHA256},
@@ -359,7 +361,7 @@ async function installFirmwareImage(status) {
         const steps = document.createElement('ol');
         for (const instruction of [
             'UIAPduinoのUSBケーブルを抜きます。リセットボタンを押したままUSBを接続し、ボタンを離します。',
-            'ファームウェアファイル UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択します。',
+            'ファームウェアファイル UIAPduinoXcratch_R15.bin、またはR18のファイル を選択します。',
             '「フラッシュ」を押し、機器一覧から「32V003」を選んで接続します。',
             '照合と起動の結果が表示されるまで、USBケーブルを抜かないでください。',
         ]) {
@@ -370,7 +372,7 @@ async function installFirmwareImage(status) {
         const file = document.createElement('input');
         file.type = 'file';
         file.accept = '.bin';
-        file.setAttribute('aria-label', 'ファームウェアファイル UIAPduinoXcratch_R11.bin');
+        file.setAttribute('aria-label', 'ファームウェアファイル UIAPduinoXcratch_R15.bin、またはR18');
         const start = document.createElement('button');
         start.textContent = 'フラッシュ';
         start.disabled = true;
@@ -378,7 +380,7 @@ async function installFirmwareImage(status) {
         close.textContent = '中止';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択してください。';
+        message.textContent = 'UIAPduinoXcratch_R15.bin、またはR18のファイル を選択してください。';
         dialog.append(heading, steps, file, start, close, message);
         document.body.append(dialog);
 
@@ -400,7 +402,7 @@ async function installFirmwareImage(status) {
             image = undefined;
             const chosen = file.files[0];
             if (!chosen) {
-                message.textContent = 'UIAPduinoXcratch_R11.bin、R12、R13、R14、またはR15のファイル を選択してください。';
+                message.textContent = 'UIAPduinoXcratch_R15.bin、またはR18のファイル を選択してください。';
                 return;
             }
             message.textContent = 'ファイルを確認中…';

@@ -297,10 +297,10 @@ for(const fault of ['ok','wrongDevice','badCRC','mismatch','vmError','busy','idZ
     });
 }
 
-for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install']){
+for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHash','r12Install','r13Install','r14Install','r15Install','r18Install']){
     test('firmware installer '+fault,async()=>{
         const src=readFileSync('xcratch/uiapduino-scratch.mjs','utf8');
-        const release=fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
+        const release=fault==='r18Install'?'R18':fault==='r15Install'?'R15':fault==='r14Install'?'R14':fault==='r13Install'?'R13':fault==='r12Install'?'R12':'R11';
         const path=process.env['UAPS_'+release+'_BIN'];
         const sample=path ? readFileSync(path) : Buffer.alloc(12288,0x42);
         const sha=Buffer.from(await crypto.subtle.digest('SHA-256',sample)).toString('hex');
@@ -324,7 +324,7 @@ for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHas
             const result=installFirmwareImage(()=>{});
             assert.equal(heading.textContent,'ファームウェアをフラッシュ');
             assert.match(steps.children[0].textContent,/リセットボタン.*USB.*ボタンを離/);
-            assert.match(steps.children[1].textContent,/UIAPduinoXcratch_R11\.bin/);
+            assert.equal(steps.children[1].textContent,'ファームウェアファイル UIAPduinoXcratch_R15.bin、またはR18のファイル を選択します。');
             assert.match(steps.children[2].textContent,/フラッシュ.*32V003/);
             assert.equal(button.textContent,'フラッシュ');
             assert.ok(button.disabled);
