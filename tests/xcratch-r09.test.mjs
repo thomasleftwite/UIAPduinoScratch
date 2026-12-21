@@ -324,7 +324,7 @@ for(const fault of ['install','alreadyInstalled','corrupt','invalidSize','badHas
             const result=installFirmwareImage(()=>{});
             assert.equal(heading.textContent,'ファームウェアをフラッシュ');
             assert.match(steps.children[0].textContent,/リセットボタン.*USB.*ボタンを離/);
-            assert.match(steps.children[1].textContent,/UIAPduinoXcratch_R11\.bin/);
+            assert.equal(steps.children[1].textContent,'ファームウェアファイル UIAPduinoXcratch_R15.bin、またはR18のファイル を選択します。');
             assert.match(steps.children[2].textContent,/フラッシュ.*32V003/);
             assert.equal(button.textContent,'フラッシュ');
             assert.ok(button.disabled);
